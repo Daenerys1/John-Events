@@ -3,7 +3,10 @@
  * Needs GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env (a "Desktop app" OAuth client).
  * Prints the GOOGLE_REFRESH_TOKEN line to paste into .env.
  */
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
+
+// .env is the source of truth: it beats leftover variables from the shell or Windows settings.
+loadDotenv({ override: true });
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { GOOGLE_SCOPE, GOOGLE_TOKEN_URL } from '../src/google/sheets.js';

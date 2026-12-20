@@ -1,4 +1,7 @@
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
+
+// .env is the source of truth: it beats leftover variables from the shell or Windows settings.
+loadDotenv({ override: true });
 
 function required(name: string): string {
   const v = process.env[name]?.trim();

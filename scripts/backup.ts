@@ -2,7 +2,10 @@
  * Safe copy of the database while the bot keeps running. Run: npm run backup [-- <file>]
  * Default file: backups/events-<date-time>.sqlite (in the project folder).
  */
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
+
+// .env is the source of truth: it beats leftover variables from the shell or Windows settings.
+loadDotenv({ override: true });
 import Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';

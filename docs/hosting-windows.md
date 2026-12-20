@@ -137,4 +137,9 @@ What you can do:
   and `restart`. The bot retries every minute on its own.
 - **Website link shows an error:** `tailscale funnel status` should list port 3000. Is the bot running?
 - **Discord login says "Invalid OAuth2 redirect_uri":** the Redirects entry must match `WEBSITE_URL` + `/auth/callback` exactly.
+- **Buttons still open an old address (like localhost) after changing `.env`:** another copy of the bot is still
+  running with the old settings, usually an `npm run dev` window you forgot. Both copies answer, and the old one tends
+  to win. `bot.ps1 status` lists any extra copy with its pid; close that window (or `Stop-Process -Id <pid>`), then
+  `bot.ps1 restart`. The bot now refuses to start a second copy and says why in its log. Also check you edited the
+  `.env` in the folder the service runs from (`status` prints its path).
 - **PC rebooted for Windows Update:** nothing to do; the bot comes back by itself.

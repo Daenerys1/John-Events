@@ -159,7 +159,9 @@ locks `.env`, disables sleep, and registers a `John-Events` scheduled task (SYST
 restart loop writing `logs/`. `bot.ps1` = status/logs/start/stop/restart/update/backup/uninstall. Website goes public
 through Tailscale Funnel (`tailscale funnel --bg 3000`, owner's tailnet, machine named `john-events`), so
 `WEBSITE_URL` survives moving PCs. Daily online DB backups to `data/backups/` (`src/db/backup.ts`, 14 kept);
-`npm run backup` for a one-off. Never run two copies with the same token.
+`npm run backup` for a one-off. Never run two copies with the same token: `src/util/instanceLock.ts` (`data/bot.lock`,
+PID + mtime refreshed every minute) makes a second copy exit, and `bot.ps1 status` lists stray copies. `.env` overrides
+leftover environment variables (`dotenv` with `override: true`).
 
 ## Code map
 
