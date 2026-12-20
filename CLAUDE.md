@@ -23,8 +23,8 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
   button on the signup message — un-marking Interested works too."
 - Un-marking Interested or pressing Leave removes you. (The bot can't un-mark Interested for someone, so a Leave-button
   exit is remembered in `opt_outs` and startup sync won't re-add them.)
-- Discord's event form has no RSVP limit field, so for now the cap is parsed from the description
-  (`Limit: 10`, `Max 6`, `12 spots`; see `src/events/cap.ts`). The settings site will set it directly later.
+- Discord's event form has no RSVP limit field, so the cap is parsed from the description
+  (`Limit: 10`, `Max 6`, `12 spots`; see `src/events/cap.ts`) or set on the website / #event-management.
 
 ## What the bot posts
 
@@ -91,8 +91,8 @@ tracking and nudges, replies view, forum chat mirror.
 ## Stack
 
 TypeScript on Node 20+, discord.js v14, SQLite via Drizzle ORM (better-sqlite3), Luxon, Fastify 5 API + React 19
-(Vite) settings site in the same process, Discord OAuth2, DB-backed scheduler loop. Later: googleapis with the owner's
-OAuth refresh token. Hosting: one small always-on box with a persistent disk.
+(Vite) settings site in the same process, Discord OAuth2, DB-backed scheduler loop, Google Sheets/Drive REST (fetch)
+with the owner's OAuth refresh token. Hosting: one small always-on box with a persistent disk.
 
 ## Build order
 
@@ -135,7 +135,12 @@ OAuth refresh token. Hosting: one small always-on box with a persistent disk.
    - Roles: `event_roles` / `role_signups` (`src/events/roles.ts`). When on, the Details card gets a role picker;
      a role that counts toward Going also joins the person. Turning roles off hides them; nothing is deleted.
    - Potluck toggle is stored only; the sheet is step 7.
-7. Potluck Google Sheet and the bring-something reminder.
+7. ✅ Potluck (`src/google/sheets.ts`, potluck methods in `src/discord/actions.ts`): turning the toggle on makes a sheet
+   (Name, Category, Item, Qty), anyone-with-link can edit, in the owner's account via plain REST + refresh token
+   (`GOOGLE_CLIENT_ID/SECRET/REFRESH_TOKEN`, scope `drive.file`, token from `npm run google:auth`). Posted and pinned in
+   the forum post, linked on the Details card and website. Off = unpinned, sheet kept; on again reuses it.
+   One "bring something" reminder 24h before (or right away if turned on later), tagging Going (timers `remind-potluck`).
+   Recurring rollover empties the sheet rows. The OAuth app must be **published** or Google expires the token in 7 days.
 8. Then: the calendar.
 
 ## Code map
@@ -144,6 +149,7 @@ OAuth refresh token. Hosting: one small always-on box with a persistent disk.
 - `src/db/schema.ts` tables; `drizzle/` migrations (run automatically on start). After changing the schema:
   `npm run db:generate -- --name <change>`.
 - `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows. `src/events/roles.ts` sign-up roles.
+- `src/google/sheets.ts` potluck sheets; `scripts/google-auth.ts` one-time Google sign-in.
 - `src/web/` website API + session; `web/` React app (`npm run dev:web`, `npm run build:web`).
 - `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
   `text.ts` user-facing wording, `actions.ts` shared event changes (panel + website), `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `checks.ts` startup checklist.

@@ -29,6 +29,7 @@ import { startupChecks } from './checks.js';
 import { Timers } from './timers.js';
 import { Management, isMod, managementPages } from './manage.js';
 import type { Directory, Member } from '../web/server.js';
+import { GoogleSheets } from '../google/sheets.js';
 import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit } from './actions.js';
 import { repeatFromDiscord } from '../events/recurrence.js';
 import { boardPages, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
@@ -68,6 +69,8 @@ export class EventBot {
       afterChange: (e) => this.afterChange(e),
       discordRecurs: (e) => this.discordRecurs(e),
       moveDiscordEvent: (e, startAt, endAt) => this.editDiscordEvent(e, { startAt, endAt }),
+      potluckReminder: (e) => this.actions.potluckReminder(e),
+      resetPotluck: (e) => this.actions.resetPotluck(e),
     });
     this.actions = new EventActions(config, this.store, this.rsvp, {
       afterChange: (e) => this.afterChange(e),
@@ -80,14 +83,21 @@ export class EventBot {
       send: async (channelId, payload) => {
         const ch = await this.client.channels.fetch(channelId);
         if (!ch?.isSendable()) throw new Error(`Can't send to ${channelId}`);
-        await ch.send(payload);
+        return (await ch.send(payload)).id;
+      },
+      pin: async (channelId, messageId, pinned) => {
+        const ch = await this.client.channels.fetch(channelId);
+        if (!ch?.isTextBased()) throw new Error(`Can't pin in ${channelId}`);
+        const msg = await ch.messages.fetch(messageId);
+        if (pinned && !msg.pinned) await msg.pin();
+        if (!pinned && msg.pinned) await msg.unpin();
       },
       dm: (userId, payload) => this.dm(userId, payload),
       displayName: async (userId) => {
         const user = await this.client.users.fetch(userId);
         return this.displayName(user);
       },
-    });
+    }, config.google ? new GoogleSheets(config.google) : null);
     this.manage = new Management(config, this.rsvp, this.ctx, this.actions);
     this.panel = config.managementChannelId
       ? new PagedChannel(this.client, db, config.managementChannelId, () =>

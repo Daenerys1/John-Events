@@ -42,6 +42,14 @@ describe('dueActions', () => {
     expect(dueActions(done, start + 3 * H + ARCHIVE_DELAY - M)).toEqual([]);
     expect(dueActions(done, start + 3 * H + ARCHIVE_DELAY)).toEqual(['archive']);
   });
+  it('potluck reminder a day before, once, only with a sheet', () => {
+    const p = { ...e, potluckEnabled: true, potluckSheetUrl: 'https://sheet' };
+    expect(dueActions(p, start - 25 * H)).toEqual([]);
+    expect(dueActions(p, start - 23 * H)).toEqual(['remind-potluck']);
+    expect(dueActions({ ...p, potluckReminderSent: true }, start - 23 * H)).toEqual([]);
+    expect(dueActions({ ...p, potluckSheetUrl: null }, start - 23 * H)).toEqual([]);
+    expect(dueActions({ ...p, potluckEnabled: false }, start - 23 * H)).toEqual([]);
+  });
   it('ignores finished/cancelled', () => expect(dueActions({ ...e, status: 'cancelled' }, start)).toEqual([]));
 });
 
@@ -113,7 +121,7 @@ describe('Timers', () => {
     rsvp.join(e, { userId: 'a', displayName: 'A', source: 'button' });
     rsvp.maybe(e, { userId: 'm', displayName: 'M', source: 'button' });
     const { client, sent } = fakeClient();
-    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}) };
+    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
     const t = new Timers(client, config, store, rsvp, ctx, hooks);
     await t.tick(start - 30 * M);
     await t.tick(start - 29 * M);
@@ -132,7 +140,7 @@ describe('Timers', () => {
     store.markReminder(e.id, 'hour');
     store.markReminder(e.id, 'start');
     const { client, sent } = fakeClient();
-    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}) };
+    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
     await new Timers(client, config, store, rsvp, ctx, hooks).tick();
     expect(sent).toHaveLength(1);
     expect(sent[0].channel).toBe('past');
@@ -149,7 +157,7 @@ describe('Timers', () => {
     store.markReminder(e.id, 'start');
     for (const u of ['host', 'a', 'b']) rsvp.join(e, { userId: u, displayName: u, source: u === 'host' ? 'host' : 'interested' });
     const { client, sent } = fakeClient();
-    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}) };
+    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
     await new Timers(client, config, store, rsvp, ctx, hooks).tick();
 
     expect(sent[0].content).toContain('· 3 👥 __host__, a, b');
@@ -161,6 +169,7 @@ describe('Timers', () => {
     expect(rsvp.roster(next).going.map((r) => r.userId)).toEqual(['host']);
     expect(rsvp.hasOptedOut(e.id, 'a')).toBe(true);
     expect(hooks.moveDiscordEvent).toHaveBeenCalledOnce();
+    expect(hooks.resetPotluck).toHaveBeenCalledOnce();
   });
 
   it("doesn't move the Discord event when Discord's own recurrence handles it", async () => {
@@ -169,7 +178,7 @@ describe('Timers', () => {
     let e = mk(start);
     e = store.update(e, { ...e, repeat: 'weekly' }).row;
     const { client } = fakeClient();
-    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => true), moveDiscordEvent: vi.fn(async () => {}) };
+    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => true), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
     await new Timers(client, config, store, rsvp, ctx, hooks).rollover(e);
     expect(hooks.moveDiscordEvent).not.toHaveBeenCalled();
   });

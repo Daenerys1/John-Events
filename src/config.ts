@@ -35,6 +35,12 @@ export interface Config {
     port: number;
     host: string;
   };
+  /** Potluck sheets: the owner's Google account (`npm run google:auth`). Off unless all three are set. */
+  google?: {
+    clientId: string;
+    clientSecret: string;
+    refreshToken: string;
+  };
   timezone: string;
   databasePath: string;
 }
@@ -51,6 +57,7 @@ export function loadConfig(): Config {
     managementChannelId: process.env.MANAGEMENT_CHANNEL_ID?.trim() || undefined,
     websiteUrl: process.env.WEBSITE_URL?.trim().replace(/\/+$/, '') || undefined,
     web: webConfig(),
+    google: googleConfig(),
     modRoleIds: (process.env.MOD_ROLE_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     timezone: optional('TIMEZONE', 'America/Los_Angeles'),
     databasePath: optional('DATABASE_PATH', './data/events.sqlite'),
@@ -71,4 +78,12 @@ function webConfig(): Config['web'] {
     port: Number(process.env.PORT ?? 3000),
     host: process.env.HOST?.trim() || '0.0.0.0',
   };
+}
+
+function googleConfig(): Config['google'] {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  const refreshToken = process.env.GOOGLE_REFRESH_TOKEN?.trim();
+  if (!clientId || !clientSecret || !refreshToken) return undefined;
+  return { clientId, clientSecret, refreshToken };
 }

@@ -17,13 +17,18 @@ const HOUR_REMINDER_TOO_LATE = 5 * MIN;
 const START_REMINDER_GRACE = 15 * MIN;
 /** #past-events line (and the recurring reset) this long after the event ends. */
 export const ARCHIVE_DELAY = 3 * HOUR;
+/** The potluck "bring something" reminder goes out a day before (or right away if the sheet is made later). */
+export const POTLUCK_REMINDER_LEAD = 24 * HOUR;
 
-export type TimerAction = 'remind-hour' | 'skip-hour' | 'remind-start' | 'skip-start' | 'archive';
+export type TimerAction = 'remind-potluck' | 'remind-hour' | 'skip-hour' | 'remind-start' | 'skip-start' | 'archive';
 
 /** Pure: what's due for this event right now. Unit tested. */
 export function dueActions(e: EventRow, now: number): TimerAction[] {
   if (e.status !== 'scheduled' && e.status !== 'active') return [];
   const out: TimerAction[] = [];
+  if (e.potluckEnabled && e.potluckSheetUrl && !e.potluckReminderSent && now >= e.startAt - POTLUCK_REMINDER_LEAD && now < e.startAt) {
+    out.push('remind-potluck');
+  }
   if (!e.reminderHourSent && now >= e.startAt - HOUR_REMINDER_LEAD) {
     out.push(now < e.startAt - HOUR_REMINDER_TOO_LATE ? 'remind-hour' : 'skip-hour');
   }
@@ -41,6 +46,10 @@ export interface TimerHooks {
   discordRecurs(event: EventRow): Promise<boolean>;
   /** Move the Discord event to a new time. */
   moveDiscordEvent(event: EventRow, startAt: number, endAt: number | null): Promise<void>;
+  /** Post the potluck "bring something" reminder (marks it sent). */
+  potluckReminder(event: EventRow): Promise<void>;
+  /** Empty the potluck sheet for a recurring event's next occurrence. */
+  resetPotluck(event: EventRow): Promise<void>;
 }
 
 /**
@@ -99,6 +108,9 @@ export class Timers {
         await this.remind(this.rsvp.getEvent(e.id) ?? e, kind);
         return;
       }
+      case 'remind-potluck':
+        await this.hooks.potluckReminder(this.rsvp.getEvent(e.id) ?? e);
+        return;
       case 'skip-hour':
         this.store.markReminder(e.id, 'hour');
         log.info(`Skipped late hour reminder for "${e.title}"`);
@@ -164,6 +176,7 @@ export class Timers {
     const next = this.store.rollTo(e.id, startAt, endAt);
     this.store.log(e.id, `moved to next occurrence (${e.repeat})`, 'auto');
     log.info(`Recurring "${e.title}" reset and moved to ${new Date(startAt).toISOString()}`);
+    await this.hooks.resetPotluck(next);
 
     if (!discordNext && !(await this.hooks.discordRecurs(e))) {
       await this.hooks.moveDiscordEvent(next, startAt, endAt).catch((err) =>
