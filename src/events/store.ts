@@ -76,7 +76,8 @@ export class EventStore {
    */
   update(existing: EventRow, info: ScheduledEventInfo): { row: EventRow; capChanged: boolean } {
     const descChanged = existing.description !== info.description;
-    const cap = descChanged ? parseCap(info.description) : existing.cap;
+    // A new description only sets the cap if it names one, so a cap set on the website survives Discord-side edits.
+    const cap = descChanged ? (parseCap(info.description) ?? existing.cap) : existing.cap;
     // Discord leaves un-started events "scheduled" after they pass. Don't let that undo our "finished".
     const status =
       (existing.status === 'finished' || existing.status === 'cancelled') && info.status === 'scheduled' && isOver(info)
@@ -133,6 +134,10 @@ export class EventStore {
       .get();
   }
 
+  setPotluck(id: number, change: Partial<Pick<EventRow, 'potluckSheetId' | 'potluckSheetUrl' | 'potluckMessageId' | 'potluckReminderSent'>>): EventRow {
+    return this.db.update(events).set(change).where(eq(events.id, id)).returning().get();
+  }
+
   markReminder(id: number, kind: 'hour' | 'start') {
     this.db
       .update(events)
@@ -145,7 +150,7 @@ export class EventStore {
   rollTo(id: number, startAt: number, endAt: number | null): EventRow {
     return this.db
       .update(events)
-      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false })
+      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false, potluckReminderSent: false })
       .where(eq(events.id, id))
       .returning()
       .get();

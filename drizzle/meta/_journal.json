@@ -29,6 +29,13 @@
       "when": 1797796120488,
       "tag": "0003_settings_and_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797797825017,
+      "tag": "0004_potluck_sheet",
+      "breakpoints": true
     }
   ]
 }

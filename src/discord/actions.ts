@@ -3,7 +3,9 @@ import type { Config } from '../config.js';
 import type { EventRow, RsvpRow } from '../db/schema.js';
 import type { EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
+import type { SheetsApi } from '../google/sheets.js';
 import { log } from '../util/log.js';
+import { shortDate } from '../util/time.js';
 import { MENTIONS_PER_MESSAGE, withMentions } from './render.js';
 
 /** A problem the person can fix (shown to them as is). */
@@ -30,8 +32,10 @@ export interface Bridge {
   discordRecurs(event: EventRow): Promise<boolean>;
   editDiscordEvent(event: EventRow, change: DiscordEdit): Promise<void>;
   refreshAll(): Promise<void>;
-  /** Send to a channel or thread. Throws if it can't. */
-  send(channelId: string, payload: MessageCreateOptions): Promise<void>;
+  /** Send to a channel or thread; resolves the new message's ID. Throws if it can't. */
+  send(channelId: string, payload: MessageCreateOptions): Promise<string | void>;
+  /** Pin or unpin a message. Throws if it can't. */
+  pin(channelId: string, messageId: string, pinned: boolean): Promise<void>;
   /** DM someone. Resolves false if their DMs are closed. */
   dm(userId: string, payload: MessageCreateOptions): Promise<boolean>;
   displayName(userId: string): Promise<string>;
@@ -88,6 +92,8 @@ export class EventActions {
     private readonly store: EventStore,
     private readonly rsvp: RsvpService,
     private readonly bridge: Bridge,
+    /** Potluck sheets; null when Google isn't set up. */
+    private readonly sheets: SheetsApi | null = null,
   ) {}
 
   async edit(e: EventRow, input: EditInput, actorId: string, via: Via): Promise<{ row: EventRow }> {
@@ -165,14 +171,74 @@ export class EventActions {
   ): Promise<EventRow> {
     const names = { notifyHost: 'tell me who joins and leaves', rolesEnabled: 'the roles', potluckEnabled: 'the potluck sheet' };
     let row = e;
+    // Make the sheet first, so the toggle only turns on if there's a sheet to show.
+    if (t.potluckEnabled && !e.potluckEnabled) row = await this.openPotluck(row);
+    if (t.potluckEnabled === false && e.potluckEnabled) await this.pinPotluck(row, false);
     for (const key of Object.keys(names) as (keyof typeof names)[]) {
       const v = t[key];
       if (v === undefined || v === e[key]) continue;
-      row = this.store.setFlag(e.id, key, v);
+      row = this.store.setFlag(row.id, key, v);
       this.store.log(e.id, `changed ${names[key]}: ${e[key] ? 'on' : 'off'} → ${v ? 'on' : 'off'}`, via, actorId);
     }
     if (row !== e) await this.bridge.afterChange(row);
     return row;
+  }
+
+  // ---------------------------------------------------------------- potluck
+
+  /** Makes the event's sheet if it has none, and posts + pins it in the forum post (or re-pins the old one). */
+  private async openPotluck(e: EventRow): Promise<EventRow> {
+    let row = e;
+    if (!row.potluckSheetId) {
+      if (!this.sheets) {
+        throw new UserError('Potluck sheets aren’t set up yet: the bot needs the Google settings in .env (see the README).');
+      }
+      let sheet: { id: string; url: string };
+      try {
+        sheet = await this.sheets.create(`Potluck: ${e.title} (${shortDate(e.startAt, this.config.timezone)})`);
+      } catch (err) {
+        log.error(`Couldn't create the potluck sheet for #${e.id}`, err);
+        throw new UserError('Google wouldn’t make the sheet. Check the bot’s log; the Google sign-in may need redoing (npm run google:auth).');
+      }
+      row = this.store.setPotluck(e.id, { potluckSheetId: sheet.id, potluckSheetUrl: sheet.url });
+    }
+    if (row.forumThreadId && !row.potluckMessageId) {
+      try {
+        const id = await this.bridge.send(row.forumThreadId, { content: potluckPost(row), allowedMentions: { parse: [] } });
+        if (id) row = this.store.setPotluck(row.id, { potluckMessageId: id });
+      } catch (err) {
+        log.warn(`Couldn't post the potluck sheet in the forum post for #${e.id}`, err);
+      }
+    }
+    await this.pinPotluck(row, true);
+    return row;
+  }
+
+  private async pinPotluck(e: EventRow, pinned: boolean) {
+    if (!e.forumThreadId || !e.potluckMessageId) return;
+    await this.bridge
+      .pin(e.forumThreadId, e.potluckMessageId, pinned)
+      .catch((err) => log.warn(`Couldn't ${pinned ? 'pin' : 'unpin'} the potluck message for #${e.id} (needs Pin Messages)`, err));
+  }
+
+  /** The one "bring something" reminder, tagging everyone Going. Called by the timers. */
+  async potluckReminder(e: EventRow): Promise<void> {
+    this.store.setPotluck(e.id, { potluckReminderSent: true });
+    if (!e.potluckEnabled || !e.potluckSheetUrl) return;
+    const ids = this.rsvp.roster(e).going.map((r) => r.userId);
+    if (ids.length === 0) return;
+    const head = [
+      `🍲 **${escapeMarkdown(e.title)}** is a potluck! Don’t forget to bring something.`,
+      `Add what you’re bringing so we don’t end up with six bags of chips: ${e.potluckSheetUrl}`,
+    ].join('\n');
+    await this.postToEvent(e, head, ids);
+    this.store.log(e.id, 'sent the potluck reminder', 'auto');
+  }
+
+  /** A recurring event's next occurrence starts with an empty sheet (same link, so the pin still works). */
+  async resetPotluck(e: EventRow): Promise<void> {
+    if (!e.potluckSheetId || !this.sheets) return;
+    await this.sheets.clear(e.potluckSheetId).catch((err) => log.warn(`Couldn't clear the potluck sheet for #${e.id}`, err));
   }
 
   async cancel(e: EventRow, message: string, actorId: string, via: Via): Promise<SendReport | null> {
@@ -299,6 +365,14 @@ export class EventActions {
     }
     return { where: 'DMs', tagged: ids.length, failed };
   }
+}
+
+export function potluckPost(e: EventRow): string {
+  return [
+    `🍲 **Potluck sheet for ${escapeMarkdown(e.title)}**`,
+    `Add your name and what you’re bringing (Name, Category, Item, Qty): ${e.potluckSheetUrl}`,
+    'Anyone with the link can edit, so please only change your own row.',
+  ].join('\n');
 }
 
 function everyone(rsvp: RsvpService, e: EventRow): RsvpRow[] {

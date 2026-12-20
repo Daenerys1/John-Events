@@ -10,7 +10,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "build:web": "vite build",
-    "dev:web": "vite"
+    "dev:web": "vite",
+    "google:auth": "tsx scripts/google-auth.ts"
   },
   "repository": {
     "type": "git",

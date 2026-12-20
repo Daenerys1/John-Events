@@ -52,6 +52,27 @@ details, cap, repeat, signups open/closed, roles, roster, messages, polls, and a
 
 Only members of your server can log in. Hosts see their own events; mods see everything.
 
+## Potluck sheets (optional)
+
+Turning **Potluck sheet** on for an event (on the website) makes a Google Sheet (Name, Category, Item, Qty) that
+anyone with the link can edit, posts it in the event's forum post and pins it. The Details card links it too, and
+everyone Going gets one "bring something" reminder the day before. Recurring events get the same sheet emptied for
+each new date. The sheets live in **your** Google account (Google's bot accounts have no storage).
+
+One-time setup, about 10 minutes:
+1. Go to https://console.cloud.google.com, sign in with the Google account that should own the sheets, and make a
+   new project (e.g. "John Events").
+2. **APIs & Services → Library**: search for and **Enable** "Google Sheets API", then "Google Drive API".
+3. **Google Auth Platform** (or "OAuth consent screen"): Get started. Give it an app name and your email, pick
+   **External** for the audience, then finish.
+4. **Audience** → **Publish app**. Skip this and Google logs the bot out every 7 days. The bot only asks for access
+   to files it made itself, so Google doesn't need to review it.
+5. **Clients → Create client**, type **Desktop app**. Copy the Client ID and Client secret into `.env` as
+   `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+6. Run `npm run google:auth` (`npm.cmd run google:auth` in PowerShell), open the link it prints, and sign in and
+   allow it. If Google says the app isn't verified, click **Advanced → Go to … (unsafe)**. It's your own app.
+   Copy the `GOOGLE_REFRESH_TOKEN=…` line it prints into `.env` and restart the bot.
+
 ## Windows notes
 
 - **"running scripts is disabled on this system"** in PowerShell: that's the execution policy blocking `npm.ps1`.
@@ -84,6 +105,8 @@ Only members of your server can log in. Hosts see their own events; mods see eve
   More…: Announce, Add / remove people, Display names (mods only; e.g. show "Joel" instead of a username).
 - Website: open an event, flip **Roles** on and add e.g. "Setup (6:00)" with a cap. The Details card in Discord gets
   a role picker. Try a Message (forum or DM) and a Poll (posts a native Discord poll in the forum post).
+- Potluck: after the Google setup, flip **Potluck sheet** on for an event on the website. A pinned sheet link shows up
+  in its forum post. Make the event start within a day to get the "bring something" reminder.
 - Recurring: create the event with Discord's repeat option, or press Repeat in #event-management. After each occurrence (archived as above) everyone but the
   host is cleared and the board shows the next date.
 

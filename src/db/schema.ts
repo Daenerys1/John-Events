@@ -38,6 +38,13 @@ export const events = sqliteTable(
     notifyHost: integer('notify_host', { mode: 'boolean' }).notNull().default(false),
     rolesEnabled: integer('roles_enabled', { mode: 'boolean' }).notNull().default(false),
     potluckEnabled: integer('potluck_enabled', { mode: 'boolean' }).notNull().default(false),
+    /** Potluck Google Sheet (kept when the toggle goes off, reused when it comes back on). */
+    potluckSheetId: text('potluck_sheet_id'),
+    potluckSheetUrl: text('potluck_sheet_url'),
+    /** The pinned "potluck sheet" message in the forum post. */
+    potluckMessageId: text('potluck_message_id'),
+    /** "Bring something" reminder sent for the current occurrence. */
+    potluckReminderSent: integer('potluck_reminder_sent', { mode: 'boolean' }).notNull().default(false),
     quietImport: integer('quiet_import', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
   },

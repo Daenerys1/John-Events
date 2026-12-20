@@ -45,6 +45,8 @@ export interface Detail {
     notifyHost: boolean;
     rolesEnabled: boolean;
     potluckEnabled: boolean;
+    potluckUrl: string | null;
+    potluckReady: boolean;
     host: { id: string; name: string };
     discordUrl: string;
     forumUrl: string | null;

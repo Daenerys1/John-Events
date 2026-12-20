@@ -247,6 +247,8 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         notifyHost: e.notifyHost,
         rolesEnabled: e.rolesEnabled,
         potluckEnabled: e.potluckEnabled,
+        potluckUrl: e.potluckSheetUrl,
+        potluckReady: Boolean(config.google) || Boolean(e.potluckSheetId),
         host: { id: e.hostId, name: await nameOf(e.hostId) },
         discordUrl: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
         forumUrl: e.forumThreadId ? `https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : null,

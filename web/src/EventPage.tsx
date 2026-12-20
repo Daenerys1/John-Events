@@ -233,10 +233,22 @@ function Settings({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
       />
       <Toggle
         label="Potluck sheet"
-        hint="A shared Google Sheet for who brings what (coming in the next update)."
+        hint={
+          e.potluckReady
+            ? 'A Google Sheet anyone can edit for who brings what, pinned in the forum post. Everyone Going gets one reminder the day before.'
+            : 'Needs the Google setup first (README → Potluck sheets).'
+        }
         on={e.potluckEnabled}
+        disabled={!e.potluckReady && !e.potluckEnabled}
         onChange={(v) => set({ potluckEnabled: v })}
       />
+      {e.potluckEnabled && e.potluckUrl && (
+        <p className="small">
+          <a href={e.potluckUrl} target="_blank" rel="noreferrer">
+            Open the potluck sheet ↗
+          </a>
+        </p>
+      )}
       {live && (
         <button className="danger wide" onClick={() => setCancelling(true)}>
           Cancel event

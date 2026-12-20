@@ -144,6 +144,7 @@ export function signupCard(ctx: RenderCtx, event: EventRow): ContainerBuilder {
   if (event.description) head.push(event.description.slice(0, 1500));
   head.push('', `🗓️ ${when}`);
   if (event.location) head.push(`📍 ${event.location}`);
+  if (event.potluckEnabled && event.potluckSheetUrl) head.push(`🍲 [Potluck sheet](${event.potluckSheetUrl}): add what you’re bringing`);
   head.push(`**Host:** <@${event.hostId}>`);
   if (event.cap != null) head.push(`**Places:** ${event.cap}`);
   if (!event.signupsOpen) head.push('🔒 Signups are closed');
