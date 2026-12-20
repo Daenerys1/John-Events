@@ -43,6 +43,12 @@ function Get-BotProcess {
     Where-Object { $_.CommandLine -and $_.CommandLine.Contains($Entry) }
 }
 
+# Every node.exe that looks like a copy of this bot, anywhere on the PC (service, npm run dev windows, other folders).
+function Get-AllBotCopies {
+  Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -and ($_.CommandLine -match 'dist[\\/]index\.js' -or $_.CommandLine -match 'src[\\/]index\.ts') }
+}
+
 # Stops the scheduled task (so it doesn't restart the bot) and then the bot itself.
 function Stop-Bot {
   if (Get-BotTask) { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue }

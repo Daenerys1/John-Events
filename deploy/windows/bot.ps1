@@ -19,7 +19,23 @@ switch ($Command) {
     $proc = @(Get-BotProcess)
     if ($proc.Count -gt 0) { Ok "Bot:      running (pid $($proc[0].ProcessId))" } else { Warn 'Bot:      NOT running' }
     $url = Get-EnvValue 'WEBSITE_URL'
-    if ($url) { Write-Host "Website:  $url" }
+    Write-Host "Settings: $(Join-Path $Root '.env')"
+    if ($url) { Write-Host "Website:  $url  (from .env)" }
+    $others = @(Get-AllBotCopies | Where-Object { -not $_.CommandLine.Contains($Entry) })
+    if ($others.Count -gt 0) {
+      Warn "Another copy of the bot is running outside this service. Both answer buttons, each with its own settings:"
+      foreach ($o in $others) { Write-Host "     pid $($o.ProcessId): $($o.CommandLine)" }
+      Warn "Close that window, or run:  Stop-Process -Id <pid>   (then .\deploy\windows\bot.ps1 restart)"
+    }
+    $out0 = Latest-Log '.out.log'
+    if ($out0) {
+      $using = Select-String -Path $out0.FullName -Pattern 'website links point to (\S+)' | Select-Object -Last 1
+      if ($using) {
+        $live = $using.Matches[0].Groups[1].Value
+        Write-Host "Running bot uses: $live"
+        if ($url -and $live -ne $url.TrimEnd('/')) { Warn 'That is not what .env says. Run .\deploy\windows\bot.ps1 restart.' }
+      }
+    }
     $out = Latest-Log '.out.log'
     if ($out) {
       Write-Host "`nLast lines of $($out.Name):" -ForegroundColor DarkGray
