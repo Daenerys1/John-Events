@@ -20,3 +20,8 @@ export function openDb(path: string): Db {
   migrate(db, { migrationsFolder });
   return db;
 }
+
+/** The underlying better-sqlite3 handle (for online backups). */
+export function sqliteOf(db: Db): Database.Database {
+  return (db as unknown as { $client: Database.Database }).$client;
+}

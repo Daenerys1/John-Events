@@ -74,6 +74,12 @@ One-time setup, about 10 minutes:
    allow it. If Google says the app isn't verified, click **Advanced → Go to … (unsafe)**. It's your own app.
    Copy the `GOOGLE_REFRESH_TOKEN=…` line it prints into `.env` and restart the bot.
 
+## Running it 24/7 for free
+
+To host it on an always-on Windows PC (auto start at boot, auto restart, daily backups, free public website link,
+moving PCs, keeping the secrets safe), see [docs/hosting-windows.md](docs/hosting-windows.md).
+Short version, in an admin PowerShell in the project folder: `powershell -ExecutionPolicy Bypass -File deploy\windows\setup.ps1`.
+
 ## Windows notes
 
 - **"running scripts is disabled on this system"** in PowerShell: that's the execution policy blocking `npm.ps1`.
@@ -118,6 +124,7 @@ One-time setup, about 10 minutes:
 ```sh
 npm test            # unit tests
 npm run typecheck
+npm run backup      # safe copy of the database while the bot runs
 npm run dev:web     # live-reload the site on :5173 (run npm run dev alongside)
 npm run db:generate -- --name my_change   # after editing src/db/schema.ts
 ```

@@ -11,7 +11,8 @@
     "db:generate": "drizzle-kit generate",
     "build:web": "vite build",
     "dev:web": "vite",
-    "google:auth": "tsx scripts/google-auth.ts"
+    "google:auth": "tsx scripts/google-auth.ts",
+    "backup": "tsx scripts/backup.ts"
   },
   "repository": {
     "type": "git",
