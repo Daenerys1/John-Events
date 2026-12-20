@@ -49,10 +49,22 @@ describe('management panel', () => {
     const last = pages[1];
     expect(first.indexOf('mgmt:create:0')).toBeLessThan(first.indexOf('Page 1 of 2'));
     expect(first).toContain('mgmt:advanced:0');
-    expect(last.lastIndexOf('mgmt:create:0')).toBeGreaterThan(last.indexOf('Page 2 of 2'));
+    expect(last.lastIndexOf('mgmt:create:1')).toBeGreaterThan(last.indexOf('Page 2 of 2'));
     expect(first).toContain(`mgmt:end:${live.id}`);
     expect(first).not.toContain(`mgmt:end:${store.upcoming()[1].id}`);
     expect(JSON.stringify(managementPages(ctx, [], undefined)[0].toJSON())).toContain('mgmt:create:0');
+  });
+
+  it('never repeats a custom ID in one message (Discord rejects the whole panel)', () => {
+    for (const n of [0, 1, 3, 4, 7]) {
+      const { store, ctx, mk } = setup();
+      for (let i = 0; i < n; i++) mk(i);
+      for (const p of managementPages(ctx, store.upcoming(), 'https://events.example')) {
+        const ids = [...JSON.stringify(p.toJSON()).matchAll(/"custom_id":"([^"]+)"/g)].map((m) => m[1]);
+        expect(ids.length).toBeGreaterThan(0);
+        expect(new Set(ids).size).toBe(ids.length);
+      }
+    }
   });
 
   it('round-trips ids', () => {
