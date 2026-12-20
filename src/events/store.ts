@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, lt, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, notInArray, or } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { eventLog, events, type EventRow, type EventStatus } from '../db/schema.js';
 import { parseCap } from './cap.js';
@@ -24,6 +24,13 @@ export const DEFAULT_LENGTH_MS = 3 * 60 * 60 * 1000;
 /** When the event is (or was) over. */
 export function endsAt(e: Pick<EventRow, 'startAt' | 'endAt'>): number {
   return e.endAt ?? e.startAt + DEFAULT_LENGTH_MS;
+}
+
+/** On right now: started on Discord, or inside its start–end window (and not cancelled/finished). */
+export function isLive(e: Pick<EventRow, 'startAt' | 'endAt' | 'status'>, now = Date.now()): boolean {
+  if (e.status !== 'scheduled' && e.status !== 'active') return false;
+  if (endsAt(e) <= now) return false;
+  return e.status === 'active' || e.startAt <= now;
 }
 
 /** Past its end time, or marked finished/cancelled. */
@@ -111,7 +118,7 @@ export class EventStore {
         status,
         cap,
         repeat: info.repeat === undefined ? existing.repeat : info.repeat,
-        ...(moved ? { reminderHourSent: false, reminderStartSent: false } : {}),
+        ...(moved ? { reminderHourSent: false, reminderStartSent: false, liveAnnounced: false } : {}),
       })
       .where(eq(events.id, existing.id))
       .returning()
@@ -143,7 +150,7 @@ export class EventStore {
     const moved = edit.startAt !== existing.startAt;
     return this.db
       .update(events)
-      .set({ ...edit, ...(moved ? { reminderHourSent: false, reminderStartSent: false } : {}) })
+      .set({ ...edit, ...(moved ? { reminderHourSent: false, reminderStartSent: false, liveAnnounced: false } : {}) })
       .where(eq(events.id, existing.id))
       .returning()
       .get();
@@ -151,6 +158,19 @@ export class EventStore {
 
   setPotluck(id: number, change: Partial<Pick<EventRow, 'potluckSheetId' | 'potluckSheetUrl' | 'potluckMessageId' | 'potluckReminderSent'>>): EventRow {
     return this.db.update(events).set(change).where(eq(events.id, id)).returning().get();
+  }
+
+  setLive(id: number, change: Partial<Pick<EventRow, 'liveAnnounced' | 'liveMessageId'>>): EventRow {
+    return this.db.update(events).set(change).where(eq(events.id, id)).returning().get();
+  }
+
+  /** Finished/cancelled events whose "happening now" message is still up. */
+  staleLiveMessages(): EventRow[] {
+    return this.db
+      .select()
+      .from(events)
+      .where(and(isNotNull(events.liveMessageId), notInArray(events.status, ['scheduled', 'active'])))
+      .all();
   }
 
   markReminder(id: number, kind: 'hour' | 'start') {
@@ -165,7 +185,7 @@ export class EventStore {
   rollTo(id: number, startAt: number, endAt: number | null): EventRow {
     return this.db
       .update(events)
-      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false, potluckReminderSent: false })
+      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false, potluckReminderSent: false, liveAnnounced: false })
       .where(eq(events.id, id))
       .returning()
       .get();

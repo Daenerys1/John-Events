@@ -2,10 +2,10 @@ import type { Client, TextChannel } from 'discord.js';
 import type { Config } from '../config.js';
 import type { EventRow } from '../db/schema.js';
 import { nextOccurrence, type Repeat } from '../events/recurrence.js';
-import { endsAt, type EventStore } from '../events/store.js';
+import { endsAt, isLive, type EventStore } from '../events/store.js';
 import type { RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
-import { MENTIONS_PER_MESSAGE, pastEventLine, reminderMessages, type RenderCtx } from './render.js';
+import { liveMessage, MENTIONS_PER_MESSAGE, pastEventLine, reminderMessages, type RenderCtx } from './render.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -20,12 +20,15 @@ export const ARCHIVE_DELAY = 3 * HOUR;
 /** The potluck "bring something" reminder goes out a day before (or right away if the sheet is made later). */
 export const POTLUCK_REMINDER_LEAD = 24 * HOUR;
 
-export type TimerAction = 'remind-potluck' | 'remind-hour' | 'skip-hour' | 'remind-start' | 'skip-start' | 'archive';
+export type TimerAction = 'go-live' | 'end-live' | 'remind-potluck' | 'remind-hour' | 'skip-hour' | 'remind-start' | 'skip-start' | 'archive';
 
 /** Pure: what's due for this event right now. Unit tested. */
 export function dueActions(e: EventRow, now: number): TimerAction[] {
-  if (e.status !== 'scheduled' && e.status !== 'active') return [];
+  const live = isLive(e, now);
   const out: TimerAction[] = [];
+  if (e.liveMessageId && !live) out.push('end-live');
+  if (e.status !== 'scheduled' && e.status !== 'active') return out;
+  if (!e.liveAnnounced && live) out.push('go-live');
   if (e.potluckEnabled && e.potluckSheetUrl && !e.potluckReminderSent && now >= e.startAt - POTLUCK_REMINDER_LEAD && now < e.startAt) {
     out.push('remind-potluck');
   }
@@ -84,7 +87,7 @@ export class Timers {
     if (this.ticking) return;
     this.ticking = true;
     try {
-      for (const e of this.store.open()) {
+      for (const e of [...this.store.open(), ...this.store.staleLiveMessages()]) {
         for (const action of dueActions(e, now)) {
           try {
             await this.run(e, action);
@@ -106,6 +109,31 @@ export class Timers {
         // Mark first: a failed send is logged, never repeated every 30s.
         this.store.markReminder(e.id, kind);
         await this.remind(this.rsvp.getEvent(e.id) ?? e, kind);
+        return;
+      }
+      case 'go-live': {
+        // Mark first: a failed post is logged, never retried every 30s.
+        let row = this.store.setLive(e.id, { liveAnnounced: true });
+        try {
+          const channel = await this.channel(this.config.eventsChannelId);
+          const msg = await channel.send({ content: liveMessage(row), allowedMentions: { parse: [] } });
+          row = this.store.setLive(e.id, { liveMessageId: msg.id });
+        } catch (err) {
+          log.error(`Couldn't post "happening now" for "${e.title}"`, err);
+        }
+        await this.hooks.afterChange(row);
+        return;
+      }
+      case 'end-live': {
+        const id = e.liveMessageId!;
+        const row = this.store.setLive(e.id, { liveMessageId: null });
+        try {
+          const channel = await this.channel(this.config.eventsChannelId);
+          await channel.messages.delete(id);
+        } catch (err) {
+          log.warn(`Couldn't delete the "happening now" message for "${e.title}"`, err);
+        }
+        await this.hooks.afterChange(row);
         return;
       }
       case 'remind-potluck':

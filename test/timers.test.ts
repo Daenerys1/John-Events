@@ -6,7 +6,8 @@ import { EventStore } from '../src/events/store.js';
 import { RsvpService } from '../src/rsvp/service.js';
 import { nextOccurrence, repeatFromDiscord } from '../src/events/recurrence.js';
 import { dueActions, Timers, ARCHIVE_DELAY } from '../src/discord/timers.js';
-import { pastEventLine, reminderMessages } from '../src/discord/render.js';
+import { eventLines, pastEventLine, reminderMessages } from '../src/discord/render.js';
+import { isLive } from '../src/events/store.js';
 import type { Config } from '../src/config.js';
 
 const tz = 'America/Los_Angeles';
@@ -33,10 +34,14 @@ describe('dueActions', () => {
   it('nothing early', () => expect(dueActions(e, start - 2 * H)).toEqual([]));
   it('hour reminder from 1h before', () => expect(dueActions(e, start - 59 * M)).toEqual(['remind-hour']));
   it('skips a too-late hour reminder', () => expect(dueActions(e, start - 2 * M)).toEqual(['skip-hour']));
-  it('start reminder at start', () =>
-    expect(dueActions({ ...e, reminderHourSent: true }, start + M)).toEqual(['remind-start']));
-  it('skips start reminder after a long outage', () =>
-    expect(dueActions({ ...e, reminderHourSent: true }, start + H)).toEqual(['skip-start']));
+  it('start reminder at start (and the live notice)', () =>
+    expect(dueActions({ ...e, reminderHourSent: true }, start + M)).toEqual(['go-live', 'remind-start']));
+  it('skips start reminder after a long outage, still says it is live', () =>
+    expect(dueActions({ ...e, reminderHourSent: true }, start + H)).toEqual(['go-live', 'skip-start']));
+  it('live notice once; started early on Discord counts as live', () => {
+    expect(dueActions({ ...e, reminderHourSent: true, reminderStartSent: true, liveAnnounced: true }, start + M)).toEqual([]);
+    expect(dueActions({ ...e, status: 'active' }, start - 2 * H)).toEqual(['go-live']);
+  });
   it('archives 3h after the end (start + 3h when no end)', () => {
     const done = { ...e, reminderHourSent: true, reminderStartSent: true };
     expect(dueActions(done, start + 3 * H + ARCHIVE_DELAY - M)).toEqual([]);
@@ -97,20 +102,24 @@ describe('messages', () => {
 });
 
 describe('Timers', () => {
-  const config = { remindersChannelId: 'rem', pastEventsChannelId: 'past' } as Config;
+  const config = { remindersChannelId: 'rem', pastEventsChannelId: 'past', eventsChannelId: 'ev' } as Config;
   function fakeClient() {
     const sent: { channel: string; content: string; users?: string[] }[] = [];
+    const deleted: string[] = [];
     const client = {
       channels: {
         fetch: async (id: string) => ({
           isTextBased: () => true,
           isDMBased: () => false,
-          send: async (m: { content: string; allowedMentions: { users?: string[] } }) =>
-            sent.push({ channel: id, content: m.content, users: m.allowedMentions.users }),
+          send: async (m: { content: string; allowedMentions: { users?: string[] } }) => {
+            sent.push({ channel: id, content: m.content, users: m.allowedMentions.users });
+            return { id: `msg${sent.length}` };
+          },
+          messages: { delete: async (mid: string) => void deleted.push(`${id}/${mid}`) },
         }),
       },
     };
-    return { client: client as never, sent };
+    return { client: client as never, sent, deleted };
   }
 
   it('sends each reminder once and only pings Going', async () => {
@@ -126,11 +135,56 @@ describe('Timers', () => {
     await t.tick(start - 30 * M);
     await t.tick(start - 29 * M);
     await t.tick(start + M);
-    expect(sent.map((s) => s.content.split('\n')[0])).toEqual([
+    expect(sent.filter((s) => s.channel === 'rem').map((s) => s.content.split('\n')[0])).toEqual([
       '### Jazz Night starts in an hour',
       '### Jazz Night is starting now',
     ]);
     expect(sent[0].users).toEqual(['host', 'a']);
+  });
+
+  it('posts "happening now" in #events at the start (no pings), shows it on the board, deletes it at the end', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const start = Date.now() + 30 * M;
+    const e = mk(start, { endAt: start + 2 * H });
+    rsvp.join(e, { userId: 'host', displayName: 'H', source: 'host' });
+    store.markReminder(e.id, 'hour');
+    const { client, sent, deleted } = fakeClient();
+    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
+    const t = new Timers(client, config, store, rsvp, ctx, hooks);
+
+    await t.tick(start - M);
+    expect(sent.filter((s) => s.channel === 'ev')).toEqual([]);
+
+    await t.tick(start + M);
+    await t.tick(start + 2 * M);
+    const live = sent.filter((s) => s.channel === 'ev');
+    expect(live).toHaveLength(1);
+    expect(live[0].content).toMatch(/^🔴 \*\*Jazz Night\*\* is happening right now!/);
+    expect(live[0].users).toBeUndefined();
+    const row = rsvp.getEvent(e.id)!;
+    expect(row.liveMessageId).toBeTruthy();
+    expect(hooks.afterChange).toHaveBeenCalled();
+    expect(isLive(row, start + M)).toBe(true);
+    expect(eventLines(ctx, row, { live: true })).toContain('🔴 **Happening now**');
+
+    await t.tick(start + 2 * H + M);
+    expect(deleted).toEqual([`ev/${row.liveMessageId}`]);
+    expect(rsvp.getEvent(e.id)!.liveMessageId).toBeNull();
+  });
+
+  it('a cancelled live event loses its "happening now" message', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const start = Date.now() - 10 * M;
+    const e = mk(start);
+    store.markReminder(e.id, 'hour');
+    store.markReminder(e.id, 'start');
+    const { client, deleted } = fakeClient();
+    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
+    const t = new Timers(client, config, store, rsvp, ctx, hooks);
+    await t.tick();
+    store.setStatus(e.id, 'cancelled');
+    await t.tick();
+    expect(deleted).toHaveLength(1);
   });
 
   it('finishes a one-off event with a past-events line', async () => {
