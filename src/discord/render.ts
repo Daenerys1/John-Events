@@ -45,11 +45,15 @@ function goingCount(event: EventRow, roster: Roster): string {
  * The lines shared by the #events board and #new-events, matching the old bot:
  *   **Title** / 🗓️ Fri 1/1 8pm / 📍 place / 💬 forum / ✅ Going (n): … / 🙋 Maybe: … / ❌ Waitlist: …
  */
-export function eventLines(ctx: RenderCtx, event: EventRow, opts: { withTitle?: boolean } = {}): string {
+export function eventLines(
+  ctx: RenderCtx,
+  event: EventRow,
+  opts: { withTitle?: boolean; titleSuffix?: string; showRepeat?: boolean } = {},
+): string {
   const roster = ctx.rsvp.roster(event);
   const lines: string[] = [];
-  if (opts.withTitle !== false) lines.push(`**${escapeMarkdown(event.title)}**`);
-  lines.push(`🗓️ ${boardDate(event.startAt, ctx.timezone)}`);
+  if (opts.withTitle !== false) lines.push(`**${escapeMarkdown(event.title)}**${opts.titleSuffix ?? ''}`);
+  lines.push(`🗓️ ${boardDate(event.startAt, ctx.timezone)}${opts.showRepeat ? repeatLabel(event.repeat) : ''}`);
   if (event.location) lines.push(`📍 ${event.location}`);
   if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
   const going = names(ctx, event, roster.going);
@@ -196,8 +200,13 @@ export function reminderMessages(event: EventRow, kind: 'hour' | 'start', goingI
     `### ${escapeMarkdown(event.title)} ${kind === 'hour' ? 'starts in an hour' : 'is starting now'}`,
     `🗓️ ${discordTs(event.startAt, 't')}${event.location ? ` · ${event.location}` : ''}`,
   ].join('\n');
+  return withMentions(head, goingIds);
+}
+
+/** Splits a header plus user mentions into messages of at most MENTIONS_PER_MESSAGE mentions. */
+export function withMentions(head: string, userIds: string[]): string[] {
   const chunks: string[][] = [];
-  for (let i = 0; i < goingIds.length; i += MENTIONS_PER_MESSAGE) chunks.push(goingIds.slice(i, i + MENTIONS_PER_MESSAGE));
+  for (let i = 0; i < userIds.length; i += MENTIONS_PER_MESSAGE) chunks.push(userIds.slice(i, i + MENTIONS_PER_MESSAGE));
   if (chunks.length === 0) return [head];
   return chunks.map((ids, i) => {
     const mentions = ids.map((id) => `<@${id}>`).join(' ');

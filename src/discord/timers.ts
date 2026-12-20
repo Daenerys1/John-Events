@@ -5,7 +5,7 @@ import { nextOccurrence, type Repeat } from '../events/recurrence.js';
 import { endsAt, type EventStore } from '../events/store.js';
 import type { RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
-import { pastEventLine, reminderMessages, type RenderCtx } from './render.js';
+import { MENTIONS_PER_MESSAGE, pastEventLine, reminderMessages, type RenderCtx } from './render.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -120,7 +120,7 @@ export class Timers {
     const ids = this.rsvp.roster(e).going.map((r) => r.userId);
     const messages = reminderMessages(e, kind, ids);
     for (let i = 0; i < messages.length; i++) {
-      const chunk = ids.slice(i * 80, (i + 1) * 80);
+      const chunk = ids.slice(i * MENTIONS_PER_MESSAGE, (i + 1) * MENTIONS_PER_MESSAGE);
       await channel.send({ content: messages[i], allowedMentions: { parse: [], users: chunk } });
     }
     log.info(`Sent ${kind} reminder for "${e.title}" (${ids.length} pinged)`);

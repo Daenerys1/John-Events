@@ -1,0 +1,152 @@
+import { describe, expect, it, vi } from 'vitest';
+import { PermissionsBitField, PermissionFlagsBits as P } from 'discord.js';
+import { DateTime } from 'luxon';
+import { openDb } from '../src/db/client.js';
+import { EventStore } from '../src/events/store.js';
+import { RsvpService } from '../src/rsvp/service.js';
+import { Management, isMod, managementPages, mgmtId, parseMgmtId } from '../src/discord/manage.js';
+import type { Config } from '../src/config.js';
+
+const tz = 'America/Los_Angeles';
+function setup() {
+  const db = openDb(':memory:');
+  const store = new EventStore(db);
+  const rsvp = new RsvpService(db);
+  const ctx = { rsvp, timezone: tz, guildId: 'g' };
+  const mk = (i = 0) =>
+    store.create({
+      discordEventId: `d${i}${Math.random()}`, guildId: 'g', title: `Event ${i}`, description: 'Limit: 2', location: 'Here',
+      startAt: Date.now() + (i + 1) * 86_400_000, endAt: Date.now() + (i + 1) * 86_400_000 + 7_200_000, hostId: 'host', status: 'scheduled',
+    });
+  return { store, rsvp, ctx, mk };
+}
+const count = (c: any): number => 1 + (c.components ?? []).reduce((n: number, x: any) => n + count(x), 0);
+
+describe('management panel', () => {
+  it('4 events per page, within 40 components, with page numbers and repeat label', () => {
+    const { store, ctx, mk } = setup();
+    for (let i = 0; i < 9; i++) mk(i);
+    store.setRepeat(store.upcoming()[0].id, 'weekly');
+    const pages = managementPages(ctx, store.upcoming(), 'https://events.example');
+    expect(pages).toHaveLength(3);
+    for (const p of pages) expect(count(p.toJSON())).toBeLessThanOrEqual(40);
+    const json = JSON.stringify(pages[0].toJSON());
+    expect(json).toContain('Page 1 of 3');
+    expect(json).toContain('Repeats weekly');
+    expect(json).toContain('(weekly)');
+    expect(json).toContain('[Settings →](https://events.example/events/');
+  });
+
+  it('round-trips ids', () => {
+    expect(parseMgmtId(mgmtId('cancel-submit', 7))).toEqual({ action: 'cancel-submit', eventId: 7 });
+    expect(parseMgmtId('rsvp:join:1')).toBeNull();
+  });
+});
+
+describe('isMod', () => {
+  const member = (perms: bigint[], roles: string[] = []) =>
+    ({ permissions: new PermissionsBitField(perms), roles: { cache: new Map(roles.map((r) => [r, {}])) } }) as never;
+  it('admins, server managers, event managers and mod roles', () => {
+    expect(isMod(member([P.Administrator]), [])).toBe(true);
+    expect(isMod(member([P.ManageEvents]), [])).toBe(true);
+    expect(isMod(member([], ['mods']), ['mods'])).toBe(true);
+    expect(isMod(member([P.SendMessages]), ['mods'])).toBe(false);
+  });
+});
+
+describe('Management actions', () => {
+  function fakeModal(customId: string, userId: string, fields: Record<string, string>, perms: bigint[] = []) {
+    const replies: string[] = [];
+    return {
+      replies,
+      i: {
+        customId,
+        user: { id: userId },
+        member: { permissions: new PermissionsBitField(perms), roles: { cache: new Map() } },
+        isButton: () => false,
+        isModalSubmit: () => true,
+        fields: {
+          getTextInputValue: (k: string) => fields[k] ?? '',
+          getStringSelectValues: (k: string) => [fields[k]],
+        },
+        reply: async (m: { content: string }) => replies.push(m.content),
+        deferReply: async () => {},
+        editReply: async (m: string | { content: string }) => replies.push(typeof m === 'string' ? m : m.content),
+      } as never,
+    };
+  }
+  function host() {
+    return {
+      afterChange: vi.fn(async () => {}),
+      handleResult: vi.fn(async () => {}),
+      discordRecurs: vi.fn(async () => false),
+      editDiscordEvent: vi.fn(async () => {}),
+      refreshAll: vi.fn(async () => {}),
+    };
+  }
+
+  it('blocks people who are not the host or a mod', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const e = mk();
+    const m = new Management({} as never, { modRoleIds: [] } as unknown as Config, store, rsvp, ctx, host());
+    const f = fakeModal(mgmtId('edit-submit', e.id), 'rando', {});
+    await m.handle(f.i);
+    expect(f.replies[0]).toMatch(/Only the host or a mod/);
+  });
+
+  it('edit: casual date, cap, keeps length, re-arms reminders, pushes to Discord, promotes', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const e = mk();
+    store.markReminder(e.id, 'hour');
+    for (const u of ['host', 'a', 'b']) rsvp.join(e, { userId: u, displayName: u, source: 'button' });
+    expect(rsvp.roster(e).waitlist.map((r) => r.userId)).toEqual(['b']);
+    const h = host();
+    const m = new Management({} as never, { modRoleIds: [] } as unknown as Config, store, rsvp, ctx, h);
+    const year = DateTime.now().setZone(tz).year + 1;
+    const f = fakeModal(mgmtId('edit-submit', e.id), 'host', {
+      title: 'New title', when: `7/11/${year} 8pm`, where: 'There', cap: '5', about: 'Bring snacks',
+    });
+    await m.handle(f.i);
+    const row = rsvp.getEvent(e.id)!;
+    expect(row.title).toBe('New title');
+    expect(DateTime.fromMillis(row.startAt, { zone: tz }).toFormat('M/d HH:mm')).toBe('7/11 20:00');
+    expect(row.endAt! - row.startAt).toBe(7_200_000);
+    expect(row.cap).toBe(5);
+    expect(row.reminderHourSent).toBe(false);
+    expect(h.editDiscordEvent).toHaveBeenCalledOnce();
+    expect(rsvp.roster(row).going.map((r) => r.userId)).toEqual(['host', 'a', 'b']);
+    expect(f.replies.at(-1)).toContain('Saved');
+  });
+
+  it('edit: rejects a bad date and changes nothing', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const e = mk();
+    const m = new Management({} as never, { modRoleIds: [] } as unknown as Config, store, rsvp, ctx, host());
+    const f = fakeModal(mgmtId('edit-submit', e.id), 'host', { title: 'X', when: 'whenever', cap: '' });
+    await m.handle(f.i);
+    expect(f.replies[0]).toMatch(/Couldn't read/);
+    expect(rsvp.getEvent(e.id)!.title).toBe('Event 0');
+  });
+
+  it('repeat and names (mods only)', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const e = mk();
+    const m = new Management({} as never, { modRoleIds: [] } as unknown as Config, store, rsvp, ctx, host());
+    await m.handle(fakeModal(mgmtId('repeat-submit', e.id), 'host', { repeat: 'biweekly' }).i);
+    expect(rsvp.getEvent(e.id)!.repeat).toBe('biweekly');
+    const notMod = fakeModal(mgmtId('names-submit', e.id), 'host', {});
+    await m.handle(notMod.i);
+    expect(notMod.replies[0]).toMatch(/Only mods/);
+  });
+
+  it('display name overrides show in lists', () => {
+    const { rsvp, mk } = setup();
+    const e = mk();
+    rsvp.join(e, { userId: 'u', displayName: 'Starlightisanidiot', source: 'button' });
+    const row = rsvp.roster(e).going[0];
+    rsvp.setNameOverride('u', 'Joel');
+    expect(rsvp.nameFor(row)).toBe('Joel');
+    rsvp.setNameOverride('u', null);
+    expect(rsvp.nameFor(row)).toBe('Starlightisanidiot');
+  });
+});

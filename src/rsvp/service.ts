@@ -177,6 +177,19 @@ export class RsvpService {
     });
   }
 
+  /** Admin display-name override; null clears it. */
+  setNameOverride(userId: string, displayName: string | null) {
+    if (displayName) {
+      this.db
+        .insert(nameOverrides)
+        .values({ userId, displayName })
+        .onConflictDoUpdate({ target: nameOverrides.userId, set: { displayName } })
+        .run();
+    } else {
+      this.db.delete(nameOverrides).where(eq(nameOverrides.userId, userId)).run();
+    }
+  }
+
   hasOptedOut(eventId: number, userId: string): boolean {
     return !!this.db
       .select()
