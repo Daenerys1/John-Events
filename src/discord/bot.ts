@@ -215,6 +215,12 @@ export class EventBot {
     const existing = this.rsvp.getEventByDiscordId(e.id);
     if (!existing) return this.onEventCreate(e);
     const { row, capChanged } = await this.applyDiscordUpdate(existing, toInfo(e));
+    // Host pressed "End event": archive now (#past-events line, finished tag / recurring reset) instead of hours later.
+    const open = existing.status === 'scheduled' || existing.status === 'active';
+    if (open && e.status === GuildScheduledEventStatus.Completed) {
+      await this.timers.rollover(row);
+      return;
+    }
     if (capChanged) await this.handleResult(row, { outcome: 'already', promoted: this.rsvp.promote(row), changed: true });
     else await this.afterChange(row);
   }
@@ -222,7 +228,7 @@ export class EventBot {
   /** Copies a Discord-side edit onto our row, archiving/resetting first if Discord rolled a recurring event on. */
   private async applyDiscordUpdate(existing: EventRow, info: ScheduledEventInfo) {
     const open = existing.status === 'scheduled' || existing.status === 'active';
-    // Host ended it on Discord: treat now as the end time and let the timer archive it a few hours later.
+    // Host ended it on Discord: now is the end time (onEventUpdate then archives it right away).
     if (open && info.status === 'finished') {
       info = { ...info, status: 'active', endAt: Math.min(info.endAt ?? Date.now(), Date.now()) };
     }
@@ -285,7 +291,12 @@ export class EventBot {
 
     if (parsed.action === 'details') {
       await i.reply({
-        components: [signupCard(this.ctx, event)],
+        components: [
+          signupCard(this.ctx, event, {
+            websiteUrl: this.config.web ? this.config.websiteUrl : undefined,
+            canManage: i.user.id === event.hostId || (i.inCachedGuild() && isMod(i.member, this.config.modRoleIds)),
+          }),
+        ],
         flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
       });
       return;

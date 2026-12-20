@@ -111,8 +111,9 @@ describe('Timers', () => {
         fetch: async (id: string) => ({
           isTextBased: () => true,
           isDMBased: () => false,
-          send: async (m: { content: string; allowedMentions: { users?: string[] } }) => {
-            sent.push({ channel: id, content: m.content, users: m.allowedMentions.users });
+          send: async (m: { content?: string; components?: { toJSON(): unknown }[]; allowedMentions: { users?: string[] } }) => {
+            const content = m.content ?? JSON.stringify(m.components?.map((c) => c.toJSON()));
+            sent.push({ channel: id, content, users: m.allowedMentions.users });
             return { id: `msg${sent.length}` };
           },
           messages: { delete: async (mid: string) => void deleted.push(`${id}/${mid}`) },
@@ -159,7 +160,7 @@ describe('Timers', () => {
     await t.tick(start + 2 * M);
     const live = sent.filter((s) => s.channel === 'ev');
     expect(live).toHaveLength(1);
-    expect(live[0].content).toMatch(/^🔴 \*\*Jazz Night\*\* is happening right now!/);
+    expect(live[0].content).toContain('### 🔴 Happening now: Jazz Night');
     expect(live[0].users).toBeUndefined();
     const row = rsvp.getEvent(e.id)!;
     expect(row.liveMessageId).toBeTruthy();

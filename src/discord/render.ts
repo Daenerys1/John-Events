@@ -55,7 +55,7 @@ export function eventLines(
   const roster = ctx.rsvp.roster(event);
   const lines: string[] = [];
   if (opts.withTitle !== false) lines.push(`**${escapeMarkdown(event.title)}**${opts.titleSuffix ?? ''}`);
-  if (opts.live) lines.push(`🔴 **Happening now** · until ${discordTs(endsAt(event), 't')}`);
+  if (opts.live) lines.push(`🔴 **Happening now** · until ${discordTs(endsAt(event), 't')}`, '');
   lines.push(`🗓️ ${boardDate(event.startAt, ctx.timezone)}${opts.showRepeat ? repeatLabel(event.repeat) : ''}`);
   if (event.location) lines.push(`📍 ${event.location}`);
   if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
@@ -89,6 +89,7 @@ export function rsvpButtons(eventId: number, withDetails: boolean) {
  * Each board entry costs 7 (text + row + 4 buttons + separator), so 5 entries per message.
  */
 const MAX_EVENTS_PER_PAGE = 5;
+const LIVE_RED = 0xed4245;
 const MAX_TEXT_PER_PAGE = 3800;
 
 /** Splits upcoming events into board pages, each one message holding one container. */
@@ -128,12 +129,15 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
   return pages;
 }
 
-/** The "happening now" post in #events (no pings; the reminders channel does those). Deleted when it ends. */
-export function liveMessage(event: EventRow): string {
-  const lines = [`🔴 **${escapeMarkdown(event.title)}** is happening right now!`];
-  lines.push(`🗓️ until ${discordTs(endsAt(event), 't')}${event.location ? ` · 📍 ${event.location}` : ''}`);
+/**
+ * The "happening now" post in #events: its own red card, so several live events don't run together.
+ * No pings (#event-reminders does those). Deleted when it ends.
+ */
+export function liveMessage(event: EventRow): ContainerBuilder {
+  const lines = [`### 🔴 Happening now: ${escapeMarkdown(event.title)}`, '', `🗓️ Until ${discordTs(endsAt(event), 't')}`];
+  if (event.location) lines.push(`📍 ${event.location}`);
   if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
-  return lines.join('\n');
+  return new ContainerBuilder().setAccentColor(LIVE_RED).addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n')));
 }
 
 /** Plain #new-events post (no buttons), edited live as RSVPs change. */
@@ -144,8 +148,11 @@ export function newEventsMessage(ctx: RenderCtx, event: EventRow): string {
   return eventLines(ctx, event).slice(0, 2000);
 }
 
-/** The private signup card shown by Details: full info plus Join/Maybe/Leave. */
-export function signupCard(ctx: RenderCtx, event: EventRow): ContainerBuilder {
+/**
+ * The private signup card shown by Details: full info plus Join/Maybe/Leave.
+ * With a website: a Calendar link for everyone, and a Settings link when the viewer is the host or a mod.
+ */
+export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?: string; canManage?: boolean } = {}): ContainerBuilder {
   const roster = ctx.rsvp.roster(event);
   const when = event.endAt
     ? `${discordTs(event.startAt, 'F')} – ${discordTs(event.endAt, 't')}`
@@ -195,6 +202,14 @@ export function signupCard(ctx: RenderCtx, event: EventRow): ContainerBuilder {
           ),
       ),
     );
+  }
+  if (links.websiteUrl) {
+    const row = new ActionRowBuilder<ButtonBuilder>();
+    if (links.canManage) {
+      row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('⚙️ Settings').setURL(`${links.websiteUrl}/events/${event.id}`));
+    }
+    row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('🗓️ Calendar').setURL(`${links.websiteUrl}/calendar`));
+    card.addActionRowComponents(row);
   }
   return card;
 }
