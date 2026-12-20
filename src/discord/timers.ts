@@ -1,7 +1,7 @@
 import { MessageFlags, type Client, type TextChannel } from 'discord.js';
 import type { Config } from '../config.js';
 import type { EventRow } from '../db/schema.js';
-import { nextOccurrence, type Repeat } from '../events/recurrence.js';
+import { nextKeptOccurrence, type Repeat } from '../events/recurrence.js';
 import { endsAt, isLive, type EventStore } from '../events/store.js';
 import type { RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
@@ -200,7 +200,7 @@ export class Timers {
     if (discordNext) {
       ({ startAt, endAt } = discordNext);
     } else {
-      startAt = nextOccurrence(e.startAt, e.repeat as Repeat, this.ctx.timezone);
+      startAt = nextKeptOccurrence(e.startAt, e.repeat as Repeat, this.ctx.timezone, this.store.skipsFor(e.id));
       endAt = length != null ? startAt + length : null;
     }
 

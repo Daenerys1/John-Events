@@ -152,3 +152,19 @@ export const roleSignups = sqliteTable(
 );
 
 export type EventRoleRow = typeof eventRoles.$inferSelect;
+
+/**
+ * Dates of a repeating event that won't happen ("skip one date"). `date` is the local calendar day
+ * (YYYY-MM-DD in the server timezone), so it survives a change of the event's time of day.
+ */
+export const eventSkips = sqliteTable(
+  'event_skips',
+  {
+    eventId: integer('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    date: text('date').notNull(),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.date] })],
+);

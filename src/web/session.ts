@@ -33,3 +33,14 @@ export function readSession(secret: string, value: string | undefined, now = Dat
 export function randomState() {
   return randomBytes(18).toString('base64url');
 }
+
+/** Secret part of someone's private calendar feed URL. Same person, same link; changing SESSION_SECRET resets all links. */
+export function feedToken(secret: string, userId: string): string {
+  return createHmac('sha256', secret).update(`feed:${userId}`).digest('base64url').slice(0, 32);
+}
+
+export function checkFeedToken(secret: string, userId: string, token: string): boolean {
+  const want = Buffer.from(feedToken(secret, userId));
+  const got = Buffer.from(token);
+  return want.length === got.length && timingSafeEqual(want, got);
+}

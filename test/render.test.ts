@@ -32,7 +32,8 @@ describe('board rendering', () => {
     expect(JSON.stringify(signupCard(ctx, first).toJSON())).toContain('Going — 3/3');
 
     const plain = JSON.stringify(signupCard(ctx, first).toJSON());
-    expect(plain).not.toContain('Calendar');
+    expect(plain).not.toContain('Calendar & sync');
+    expect(plain).toContain('https://calendar.google.com/calendar/render?action=TEMPLATE');
     const member = JSON.stringify(signupCard(ctx, first, { websiteUrl: 'https://x.ts.net' }).toJSON());
     expect(member).toContain('https://x.ts.net/calendar');
     expect(member).not.toContain('Settings');

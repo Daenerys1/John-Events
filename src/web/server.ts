@@ -13,7 +13,9 @@ import type { EventStore } from '../events/store.js';
 import type { RsvpService } from '../rsvp/service.js';
 import { LIMITS, UserError, type Attachment, type Audience, type Delivery, type EventActions } from '../discord/actions.js';
 import { log } from '../util/log.js';
-import { SESSION_COOKIE, SESSION_DAYS, makeSession, randomState, readSession } from './session.js';
+import { SESSION_COOKIE, SESSION_DAYS, checkFeedToken, feedToken, makeSession, randomState, readSession } from './session.js';
+import { buildIcs, type FeedItem } from '../events/ics.js';
+import { localDate } from '../events/recurrence.js';
 
 export interface Member {
   id: string;
@@ -229,6 +231,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       roles.push({ id: role.id, name: role.name, cap: role.cap, countsTowardGoing: role.countsTowardGoing, people });
     }
     const start = DateTime.fromMillis(e.startAt, { zone: tz });
+    const discordRepeats = await directory.discordRecurs(e).catch(() => false);
     return {
       event: {
         id: e.id,
@@ -242,7 +245,15 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         timezone: tz,
         cap: e.cap,
         repeat: e.repeat,
-        discordRepeats: await directory.discordRecurs(e).catch(() => false),
+        discordRepeats,
+        dates: discordRepeats
+          ? []
+          : actions.datesFor(e, 8).map((d) => ({
+              date: d.date,
+              startAt: d.startAt,
+              label: DateTime.fromMillis(d.startAt, { zone: tz }).toFormat('ccc, LLL d · h:mm a'),
+              skipped: d.skipped,
+            })),
         signupsOpen: e.signupsOpen,
         status: e.status,
         notifyHost: e.notifyHost,
@@ -286,7 +297,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     const month = req.query.month ?? DateTime.now().setZone(tz).toFormat('yyyy-MM');
     const range = monthRange(month, tz);
     if (!range) throw new UserError('Month should look like 2026-12.');
-    const occurrences = occurrencesIn(store.forCalendar(range.from, range.to), range.from, range.to, tz);
+    const occurrences = occurrencesIn(store.forCalendar(range.from, range.to), range.from, range.to, tz, store.allSkips());
     const rosters = new Map<number, ReturnType<typeof rsvp.roster>>();
     const rosterOf = (e: EventRow) => {
       if (!rosters.has(e.id)) rosters.set(e.id, rsvp.roster(e));
@@ -295,7 +306,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     return {
       month,
       timezone: tz,
-      events: occurrences.map(({ event: e, startAt, endAt, projected }) => {
+      events: occurrences.map(({ event: e, startAt, endAt, projected, skipped }) => {
         const r = rosterOf(e);
         const mine = r.going.some((x) => x.userId === me.id)
           ? 'going'
@@ -314,6 +325,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
           startAt,
           endAt,
           projected,
+          skipped: Boolean(skipped),
           status: projected ? 'scheduled' : e.status,
           repeat: e.repeat,
           hostName: host ? rsvp.nameFor(host) : null,
@@ -330,6 +342,62 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       }),
     };
   });
+
+  // ------------------------------------------------------------ calendar feeds (Google / Apple subscribe)
+
+  /** Private feed links for the signed-in person. */
+  app.get('/api/feeds', async (req, reply) => {
+    const me = requireMember(req, reply);
+    if (!me) return;
+    const base = `${baseUrl}/feed/${me.id}/${feedToken(web.sessionSecret, me.id)}`;
+    return { mine: `${base}/mine.ics`, all: `${base}/all.ics` };
+  });
+
+  /**
+   * The feed itself. No cookie (calendar apps can't sign in): the link's token proves who it's for, and the person
+   * must still be in the server. mine = events they're Going to or hosting; all = every event.
+   */
+  app.get(
+    '/feed/:userId/:token/:file',
+    async (req: FastifyRequest<{ Params: { userId: string; token: string; file: string } }>, reply) => {
+      const { userId, token, file } = req.params;
+      const scope = file === 'mine.ics' ? 'mine' : file === 'all.ics' ? 'all' : null;
+      if (!scope || !checkFeedToken(web.sessionSecret, userId, token) || !(await directory.member(userId).catch(() => null))) {
+        return reply.code(404).send({ error: 'Not found.' });
+      }
+      const now = Date.now();
+      const from = now - 30 * 86_400_000;
+      const to = now + 180 * 86_400_000;
+      const going = new Map<number, boolean>();
+      const isGoing = (e: EventRow) => {
+        if (!going.has(e.id)) going.set(e.id, rsvp.roster(e).going.some((r) => r.userId === userId));
+        return going.get(e.id)!;
+      };
+      const items: FeedItem[] = occurrencesIn(store.forCalendar(from, to), from, to, tz, store.allSkips())
+        .filter((o) => !o.skipped)
+        // Signups reset after each date, so future dates of a repeat only count as "mine" for the host.
+        .filter((o) => scope === 'all' || o.event.hostId === userId || (!o.projected && isGoing(o.event)))
+        .map(({ event: e, startAt, endAt, projected }) => ({
+          uid: `${e.id}-${localDate(startAt, tz)}@john-events`,
+          startAt,
+          endAt,
+          title: e.title,
+          location: e.location,
+          description: [
+            e.description,
+            e.forumThreadId ? `Forum post: https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          url: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
+          cancelled: !projected && e.status === 'cancelled',
+        }));
+      return reply
+        .header('content-type', 'text/calendar; charset=utf-8')
+        .header('cache-control', 'private, max-age=300')
+        .send(buildIcs(scope === 'mine' ? 'My Discord events' : 'All Discord events', items, now));
+    },
+  );
 
   app.get('/api/events/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const ok = managed(req, reply);
@@ -397,6 +465,15 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       return detail(e, ok.me);
     },
   );
+
+  app.post('/api/events/:id/skip', async (req: FastifyRequest<{ Params: { id: string }; Body: { date?: string; skip?: boolean } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const date = String(req.body?.date ?? '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError('Pick a date.');
+    const row = await actions.skipDate(ok.e, date, req.body?.skip !== false, ok.me.id, 'web');
+    return detail(row, ok.me);
+  });
 
   app.post('/api/events/:id/cancel', async (req: FastifyRequest<{ Params: { id: string }; Body: { message?: string } }>, reply) => {
     const ok = managed(req, reply);

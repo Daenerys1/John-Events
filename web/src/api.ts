@@ -27,6 +27,7 @@ export interface CalendarEvent {
   startAt: number;
   endAt: number | null;
   projected: boolean;
+  skipped: boolean;
   status: string;
   repeat: string | null;
   hostName: string | null;
@@ -68,6 +69,7 @@ export interface Detail {
     cap: number | null;
     repeat: string | null;
     discordRepeats: boolean;
+    dates: { date: string; startAt: number; label: string; skipped: boolean }[];
     signupsOpen: boolean;
     status: string;
     notifyHost: boolean;
@@ -129,6 +131,8 @@ export const api = {
     call<Detail>('PATCH', `/api/events/${id}`, body),
   settings: (id: number, body: Partial<{ signupsOpen: boolean; notifyHost: boolean; rolesEnabled: boolean; potluckEnabled: boolean }>) =>
     call<Detail>('POST', `/api/events/${id}/settings`, body),
+  skip: (id: number, date: string, skip: boolean) => call<Detail>('POST', `/api/events/${id}/skip`, { date, skip }),
+  feeds: () => call<{ mine: string; all: string }>('GET', '/api/feeds'),
   cancel: (id: number, message: string) => call<Detail & { report: SendReport | null }>('POST', `/api/events/${id}/cancel`, { message }),
   addPerson: (id: number, userId: string) => call<Detail & { outcome: string }>('POST', `/api/events/${id}/people`, { userId }),
   removePerson: (id: number, userId: string) => call<Detail & { outcome: string }>('DELETE', `/api/events/${id}/people/${userId}`),

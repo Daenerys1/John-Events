@@ -59,6 +59,7 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
       <div className="grid">
         <div className="col">
           <Details d={d} run={run} live={live} />
+          {live && e.repeat && e.dates.length > 0 && <Dates d={d} run={run} />}
           <Roster d={d} run={run} />
           {e.rolesEnabled && <Roles d={d} run={run} />}
           <MessagePeople d={d} run={run} />
@@ -203,6 +204,41 @@ function formFrom(d: Detail) {
     repeat: d.event.repeat ?? '',
     description: d.event.description,
   };
+}
+
+// ------------------------------------------------------------------ repeating dates
+
+function Dates({ d, run }: { d: Detail; run: Run }) {
+  const e = d.event;
+  return (
+    <Section title="Coming dates">
+      <p className="muted small">
+        Skip a date and nobody gets reminders for it. Skipping the next one moves the event to the date after, and
+        everyone stays signed up.
+      </p>
+      <ul className="dates">
+        {e.dates.map((x, i) => (
+          <li key={x.date} className={x.skipped ? 'skipped' : ''}>
+            <span>
+              {x.skipped ? <s>{x.label}</s> : x.label}
+              {x.skipped ? <span className="muted small"> · skipped</span> : i === e.dates.findIndex((y) => !y.skipped) ? <span className="muted small"> · next</span> : null}
+            </span>
+            <button
+              className="link"
+              onClick={() =>
+                run(
+                  () => api.skip(e.id, x.date, !x.skipped),
+                  () => (x.skipped ? `Brought back ${x.label}.` : `Skipped ${x.label}.`),
+                )
+              }
+            >
+              {x.skipped ? 'Bring back' : 'Skip'}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
 }
 
 // ------------------------------------------------------------------ settings

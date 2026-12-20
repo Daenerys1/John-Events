@@ -35,6 +35,7 @@ export function Calendar({ go }: { go: (to: string) => void }) {
   const [data, setData] = useState<CalendarMonth | null>(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<CalendarEvent | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     setError('');
@@ -83,7 +84,7 @@ export function Calendar({ go }: { go: (to: string) => void }) {
 
   const chip = (e: CalendarEvent) => {
     const past = (e.endAt ?? e.startAt + 3 * 3_600_000) < Date.now();
-    const cls = ['chip', e.mine ? `mine ${e.mine}` : '', e.projected ? 'projected' : '', e.status === 'cancelled' ? 'cancelled' : '', past ? 'past' : '']
+    const cls = ['chip', e.mine ? `mine ${e.mine}` : '', e.projected ? 'projected' : '', e.status === 'cancelled' || e.skipped ? 'cancelled' : '', past ? 'past' : '']
       .filter(Boolean)
       .join(' ');
     return (
@@ -98,6 +99,9 @@ export function Calendar({ go }: { go: (to: string) => void }) {
       <div className="row spread">
         <h1>{month ? monthTitle(month) : 'Calendar'}</h1>
         <div className="row">
+          <button className="primary" onClick={() => setSyncing(true)}>
+            📲 Sync to my calendar
+          </button>
           <button onClick={() => month && move(shiftMonth(month, -1))} aria-label="Previous month">
             ‹
           </button>
@@ -146,7 +150,73 @@ export function Calendar({ go }: { go: (to: string) => void }) {
       )}
 
       {open && <EventPopup e={open} tz={tz} close={() => setOpen(null)} go={go} />}
+      {syncing && <SyncPopup close={() => setSyncing(false)} />}
     </>
+  );
+}
+
+/** Subscribe links for Google / Apple Calendar (a private .ics feed per person). */
+function SyncPopup({ close }: { close: () => void }) {
+  const [feeds, setFeeds] = useState<{ mine: string; all: string } | null>(null);
+  const [error, setError] = useState('');
+  const [which, setWhich] = useState<'mine' | 'all'>('mine');
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    api.feeds().then(setFeeds).catch((e: ApiError) => setError(e.message));
+    const onKey = (k: KeyboardEvent) => k.key === 'Escape' && close();
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [close]);
+  const url = feeds?.[which] ?? '';
+  const webcal = url.replace(/^https?:/, 'webcal:');
+  return (
+    <div className="overlay" onClick={close}>
+      <div className="card dialog" onClick={(x) => x.stopPropagation()} role="dialog" aria-label="Sync to my calendar">
+        <div className="row spread">
+          <h2>Sync to my calendar</h2>
+          <button className="link" onClick={close} aria-label="Close">
+            ✕
+          </button>
+        </div>
+        <p className="muted small">
+          Events show up in your own calendar app and stay updated: new times, skipped dates and cancellations come
+          through on their own.
+        </p>
+        <div className="row">
+          <label>
+            <input type="radio" checked={which === 'mine'} onChange={() => setWhich('mine')} /> Events I’m going to or hosting
+          </label>
+          <label>
+            <input type="radio" checked={which === 'all'} onChange={() => setWhich('all')} /> Every event
+          </label>
+        </div>
+        {error && <p className="error">{error}</p>}
+        {feeds && (
+          <>
+            <div className="row">
+              <a className="button primary" href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(url)}`} target="_blank" rel="noreferrer">
+                Add to Google Calendar
+              </a>
+              <a className="button" href={webcal}>
+                Add to Apple Calendar
+              </a>
+              <button
+                onClick={() => {
+                  void navigator.clipboard?.writeText(url).then(() => setCopied(true));
+                }}
+              >
+                {copied ? 'Copied ✓' : 'Copy link'}
+              </button>
+            </div>
+            <input className="feed-url" readOnly value={url} onFocus={(x) => x.target.select()} />
+            <p className="muted small">
+              Google refreshes subscribed calendars every few hours, so changes can take a while to show there. Apple is
+              quicker. This link is yours only: anyone who has it can see these events, so don’t post it.
+            </p>
+          </>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -167,6 +237,7 @@ function EventPopup({ e, tz, close, go }: { e: CalendarEvent; tz: string; close:
           </button>
         </div>
         {e.status === 'cancelled' && <span className="badge red">CANCELLED</span>}
+        {e.skipped && <span className="badge red">SKIPPED</span>}
         <div>🗓️ {longWhen(e, tz)}</div>
         {e.location && (
           <div>
@@ -179,7 +250,9 @@ function EventPopup({ e, tz, close, go }: { e: CalendarEvent; tz: string; close:
           </div>
         )}
         {e.hostName && <div>Host: {e.hostName}</div>}
-        {e.projected ? (
+        {e.skipped ? (
+          <p className="muted small">The host skipped this date.</p>
+        ) : e.projected ? (
           <p className="muted small">
             🔁 Repeats {e.repeat}. Signups for this date open after the one before it is over.
           </p>
@@ -217,7 +290,7 @@ function EventPopup({ e, tz, close, go }: { e: CalendarEvent; tz: string; close:
             </button>
           )}
         </div>
-        {!e.projected && e.status !== 'cancelled' && !e.mine && (
+        {!e.projected && !e.skipped && e.status !== 'cancelled' && !e.mine && (
           <p className="muted small">To sign up, open it in Discord and mark yourself Interested.</p>
         )}
       </div>
