@@ -30,5 +30,14 @@ describe('board rendering', () => {
     expect(text).toContain('✅ **Going** (3/3): __H__, A, B');
     expect(text).toContain('❌ **Waitlist**: C, D');
     expect(JSON.stringify(signupCard(ctx, first).toJSON())).toContain('Going — 3/3');
+
+    const plain = JSON.stringify(signupCard(ctx, first).toJSON());
+    expect(plain).not.toContain('Calendar');
+    const member = JSON.stringify(signupCard(ctx, first, { websiteUrl: 'https://x.ts.net' }).toJSON());
+    expect(member).toContain('https://x.ts.net/calendar');
+    expect(member).not.toContain('Settings');
+    const host = JSON.stringify(signupCard(ctx, first, { websiteUrl: 'https://x.ts.net', canManage: true }).toJSON());
+    expect(host).toContain(`https://x.ts.net/events/${first.id}`);
+    expect(countComponents(signupCard(ctx, first, { websiteUrl: 'https://x.ts.net', canManage: true }).toJSON())).toBeLessThanOrEqual(40);
   });
 });

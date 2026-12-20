@@ -1,4 +1,4 @@
-import type { Client, TextChannel } from 'discord.js';
+import { MessageFlags, type Client, type TextChannel } from 'discord.js';
 import type { Config } from '../config.js';
 import type { EventRow } from '../db/schema.js';
 import { nextOccurrence, type Repeat } from '../events/recurrence.js';
@@ -116,7 +116,11 @@ export class Timers {
         let row = this.store.setLive(e.id, { liveAnnounced: true });
         try {
           const channel = await this.channel(this.config.eventsChannelId);
-          const msg = await channel.send({ content: liveMessage(row), allowedMentions: { parse: [] } });
+          const msg = await channel.send({
+            components: [liveMessage(row)],
+            flags: MessageFlags.IsComponentsV2,
+            allowedMentions: { parse: [] },
+          });
           row = this.store.setLive(e.id, { liveMessageId: msg.id });
         } catch (err) {
           log.error(`Couldn't post "happening now" for "${e.title}"`, err);

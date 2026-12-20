@@ -30,6 +30,7 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 
 **Signup card** (private, from Details): title, description, 🗓️ full date with start–end (Discord timestamps),
 📍 location, **Host:** @mention, **Going — N** / "Nobody yet.", buttons **Join** (blue), **Maybe**, **Leave**.
+With the website on: link buttons **🗓️ Calendar** (everyone) and **⚙️ Settings** (host and mods only).
 
 **Private replies** (Events.txt wording; Discord adds "Only you can see this"):
 - Going: "You signed up as 'Going' to 'Event Name'!"
@@ -42,7 +43,7 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 ❌ **Waitlist**. Host listed first and underlined. Buttons on each: Join, Maybe, Leave, Details.
 (Built with Components V2; 40 components per message, so 5 events per message, multiple messages if needed.)
 While an event is on (started on Discord, or between its start and end) its entry shows `🔴 Happening now · until 10pm`,
-and the bot posts "🔴 **Title** is happening right now!" (time, place, forum link; no pings) in #events, deleted when it
+and the bot posts a red "🔴 Happening now: Title" card (until-time, place, forum link; no pings) in #events, deleted when it
 ends or is cancelled (timers `go-live` / `end-live`, `live_announced` / `live_message_id` on the event row).
 
 **#new-events**: one plain message per new event, same lines as #events without buttons, edited live.
@@ -118,7 +119,8 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
    - Repeat comes from Discord's own recurring-event rule if set (Discord moves the date; we detect the jump and
      archive/reset first), otherwise from our `repeat` column (we move the Discord event; needs Manage Events).
      The #event-management Repeat button (step 5) will set `repeat`.
-   - Host ending the event on Discord = end time is now; archive follows 3h later. Deleting a past event archives it.
+   - Host pressing End event on Discord archives it right away (#past-events line, finished / recurring reset).
+     Deleting a past event archives it.
 5. ✅ #event-management panel (`src/discord/manage.ts`, `MANAGEMENT_CHANNEL_ID`): pages of 4 events with "Page N of M",
    Settings → link when `WEBSITE_URL` is set, buttons Edit / Repeat (🔁 Repeats weekly) / Close·Open signups / Cancel / More….
    - Who: the event's host, or a mod (Administrator, Manage Server, Manage Events, or a role in `MOD_ROLE_IDS`).
