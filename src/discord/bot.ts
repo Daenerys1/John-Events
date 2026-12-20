@@ -1,0 +1,359 @@
+import {
+  Client,
+  Events,
+  GatewayIntentBits,
+  GuildScheduledEventEntityType,
+  GuildScheduledEventStatus,
+  MessageFlags,
+  Partials,
+  type ButtonInteraction,
+  type Guild,
+  type GuildScheduledEvent,
+  type PartialGuildScheduledEvent,
+  type TextChannel,
+  type User,
+} from 'discord.js';
+import type { Config } from '../config.js';
+import type { Db } from '../db/client.js';
+import type { EventRow, EventStatus, RsvpRow } from '../db/schema.js';
+import { EventStore, type ScheduledEventInfo } from '../events/store.js';
+import { RsvpService, type RsvpResult } from '../rsvp/service.js';
+import { log } from '../util/log.js';
+import { Board } from './board.js';
+import { newEventsMessage, parseCustomId, signupCard, type RenderCtx } from './render.js';
+import { buttonReply, interestedDm, promotedDm } from './text.js';
+
+type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
+
+export class EventBot {
+  readonly client: Client;
+  private readonly store: EventStore;
+  private readonly rsvp: RsvpService;
+  private readonly ctx: RenderCtx;
+  private readonly board: Board;
+
+  constructor(
+    private readonly config: Config,
+    private readonly db: Db,
+  ) {
+    this.client = new Client({
+      // GuildMembers is NOT needed: names come from interaction.member or a single member fetch.
+      intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildScheduledEvents],
+      partials: [Partials.GuildScheduledEvent, Partials.User],
+      // Hard rule: the bot never pings @everyone/@here or roles. Anyone it should ping is listed explicitly.
+      allowedMentions: { parse: [], repliedUser: false },
+    });
+    this.store = new EventStore(db);
+    this.rsvp = new RsvpService(db);
+    this.ctx = { rsvp: this.rsvp, timezone: config.timezone, guildId: config.guildId };
+    this.board = new Board(this.client, db, this.store, this.ctx, config.eventsChannelId);
+    this.wire();
+  }
+
+  async start() {
+    await this.client.login(this.config.token);
+  }
+
+  async stop() {
+    await this.client.destroy();
+  }
+
+  // ---------------------------------------------------------------- wiring
+
+  private wire() {
+    const c = this.client;
+    c.once(Events.ClientReady, (ready) => {
+      log.info(`Logged in as ${ready.user.tag}`);
+      this.reconcile().catch((e) => log.error('Startup sync failed', e));
+    });
+
+    const guard =
+      <A extends unknown[]>(name: string, fn: (...args: A) => Promise<void>) =>
+      (...args: A) =>
+        fn(...args).catch((e) => log.error(`${name} failed`, e));
+
+    c.on(Events.GuildScheduledEventCreate, guard('eventCreate', (e) => this.onEventCreate(e)));
+    c.on(Events.GuildScheduledEventUpdate, guard('eventUpdate', (_old, e) => this.onEventUpdate(e)));
+    c.on(Events.GuildScheduledEventDelete, guard('eventDelete', (e) => this.onEventDelete(e)));
+    c.on(Events.GuildScheduledEventUserAdd, guard('interestedAdd', (e, u) => this.onInterested(e, u)));
+    c.on(Events.GuildScheduledEventUserRemove, guard('interestedRemove', (e, u) => this.onUninterested(e, u)));
+    c.on(
+      Events.InteractionCreate,
+      guard('interaction', async (i) => {
+        if (i.isButton()) await this.onButton(i);
+      }),
+    );
+    c.on(Events.Error, (e) => log.error('Discord client error', e));
+  }
+
+  private ours(guildId: string | null | undefined) {
+    return guildId === this.config.guildId;
+  }
+
+  // ---------------------------------------------------------------- scheduled events
+
+  private async onEventCreate(e: GuildScheduledEvent) {
+    if (!this.ours(e.guildId)) return;
+    if (this.rsvp.getEventByDiscordId(e.id)) return;
+    const row = await this.importEvent(e);
+    log.info(`New event "${row.title}" (#${row.id})`);
+    await this.postNewEvent(row);
+    this.board.refresh();
+  }
+
+  private async onEventUpdate(e: GuildScheduledEvent) {
+    if (!this.ours(e.guildId)) return;
+    const existing = this.rsvp.getEventByDiscordId(e.id);
+    if (!existing) return this.onEventCreate(e);
+    const { row, capChanged } = this.store.update(existing, toInfo(e));
+    if (capChanged) await this.notifyPromoted(row, this.rsvp.promote(row));
+    await this.afterChange(row);
+  }
+
+  private async onEventDelete(e: AnyScheduledEvent) {
+    if (!this.ours(e.guildId)) return;
+    const existing = this.rsvp.getEventByDiscordId(e.id);
+    if (!existing || existing.status === 'finished') return;
+    // Discord removes events some time after they end; that isn't a cancellation.
+    const status: EventStatus = (existing.endAt ?? existing.startAt) < Date.now() ? 'finished' : 'cancelled';
+    await this.afterChange(this.store.setStatus(existing.id, status));
+  }
+
+  private async onInterested(e: AnyScheduledEvent, user: User) {
+    if (!this.ours(e.guildId) || user.bot) return;
+    const event = this.rsvp.getEventByDiscordId(e.id);
+    if (!event) return;
+    const displayName = await this.displayName(user);
+    const res = this.rsvp.join(event, { userId: user.id, displayName, source: 'interested' });
+    const dm = interestedDm(res.outcome, event.title);
+    if (dm) await this.dm(user.id, dm);
+    await this.handleResult(event, res);
+  }
+
+  private async onUninterested(e: AnyScheduledEvent, user: User) {
+    if (!this.ours(e.guildId) || user.bot) return;
+    const event = this.rsvp.getEventByDiscordId(e.id);
+    if (!event) return;
+    await this.handleResult(event, this.rsvp.leave(event, { userId: user.id, source: 'interested' }));
+  }
+
+  // ---------------------------------------------------------------- buttons
+
+  private async onButton(i: ButtonInteraction) {
+    const parsed = parseCustomId(i.customId);
+    if (!parsed) return;
+    const event = this.rsvp.getEvent(parsed.eventId);
+    if (!event) {
+      await i.reply({ content: "That event doesn't exist anymore.", flags: MessageFlags.Ephemeral });
+      return;
+    }
+
+    if (parsed.action === 'details') {
+      await i.reply({
+        components: [signupCard(this.ctx, event)],
+        flags: MessageFlags.Ephemeral | MessageFlags.IsComponentsV2,
+      });
+      return;
+    }
+
+    const displayName = i.inCachedGuild() ? i.member.displayName : (i.user.globalName ?? i.user.username);
+    const actor = { userId: i.user.id, displayName, source: 'button' as const };
+    const res =
+      parsed.action === 'join'
+        ? this.rsvp.join(event, actor)
+        : parsed.action === 'maybe'
+          ? this.rsvp.maybe(event, actor)
+          : this.rsvp.leave(event, actor);
+
+    await i.reply({ content: buttonReply(res.outcome, event.title), flags: MessageFlags.Ephemeral });
+    await this.handleResult(event, res);
+  }
+
+  // ---------------------------------------------------------------- shared
+
+  private async handleResult(event: EventRow, res: RsvpResult) {
+    await this.notifyPromoted(event, res.promoted);
+    if (res.changed) await this.afterChange(this.rsvp.getEvent(event.id) ?? event);
+  }
+
+  private async notifyPromoted(event: EventRow, promoted: RsvpRow[]) {
+    for (const p of promoted) await this.dm(p.userId, promotedDm(event.title));
+  }
+
+  /** Redraw everything that shows this event. */
+  private async afterChange(event: EventRow) {
+    this.board.refresh();
+    await this.editNewEvent(event);
+  }
+
+  private async postNewEvent(event: EventRow) {
+    const channel = await this.textChannel(this.config.newEventsChannelId);
+    const msg = await channel.send({ content: newEventsMessage(this.ctx, event), allowedMentions: { parse: [] } });
+    this.store.setNewEventsMessage(event.id, msg.id);
+  }
+
+  private async editNewEvent(event: EventRow) {
+    if (!event.newEventsMessageId) return;
+    try {
+      const channel = await this.textChannel(this.config.newEventsChannelId);
+      const msg = await channel.messages.fetch(event.newEventsMessageId);
+      await msg.edit({ content: newEventsMessage(this.ctx, event), allowedMentions: { parse: [] } });
+    } catch (e) {
+      log.warn(`Couldn't edit #new-events post for event #${event.id}`, e);
+    }
+  }
+
+  private async textChannel(id: string): Promise<TextChannel> {
+    const ch = await this.client.channels.fetch(id);
+    if (!ch?.isTextBased() || ch.isDMBased()) throw new Error(`Channel ${id} is not a server text channel`);
+    return ch as TextChannel;
+  }
+
+  private async dm(userId: string, content: string) {
+    try {
+      const user = await this.client.users.fetch(userId);
+      await user.send({ content, allowedMentions: { parse: [] } });
+    } catch (e) {
+      // Usually the person has DMs from server members turned off.
+      log.warn(`Couldn't DM ${userId}`, e);
+    }
+  }
+
+  private async displayName(user: User): Promise<string> {
+    try {
+      const guild = await this.guild();
+      const member = await guild.members.fetch(user.id);
+      return member.displayName;
+    } catch {
+      return user.globalName ?? user.username;
+    }
+  }
+
+  private async guild(): Promise<Guild> {
+    return this.client.guilds.fetch(this.config.guildId);
+  }
+
+  /** Adds the event to the DB with the host as Going. */
+  private async importEvent(e: GuildScheduledEvent): Promise<EventRow> {
+    const row = this.store.create(toInfo(e));
+    const host = await this.client.users.fetch(row.hostId).catch(() => null);
+    this.rsvp.join(row, {
+      userId: row.hostId,
+      displayName: host ? await this.displayName(host) : 'Host',
+      source: 'host',
+      bypassClosed: true,
+    });
+    return row;
+  }
+
+  // ---------------------------------------------------------------- startup sync
+
+  /**
+   * Catches up on anything that happened while the bot was offline: new, edited and removed events,
+   * and Interested changes. On the very first run existing events are imported quietly
+   * (no #new-events post, no DMs) so going live in the main server doesn't spam anyone.
+   */
+  private async reconcile() {
+    const firstRun = this.store.count() === 0;
+    const guild = await this.guild();
+    const live = await guild.scheduledEvents.fetch();
+    log.info(`Startup sync: ${live.size} scheduled events on Discord${firstRun ? ' (first run, importing quietly)' : ''}`);
+
+    for (const e of live.values()) {
+      let row = this.rsvp.getEventByDiscordId(e.id);
+      const isNew = !row;
+      if (!row) {
+        row = await this.importEvent(e);
+        if (!firstRun) await this.postNewEvent(row);
+      } else {
+        const { row: updated, capChanged } = this.store.update(row, toInfo(e));
+        row = updated;
+        if (capChanged) await this.notifyPromoted(row, this.rsvp.promote(row));
+      }
+      await this.syncInterested(e, row, firstRun && isNew);
+      await this.editNewEvent(this.rsvp.getEvent(row.id) ?? row);
+    }
+
+    // Events we still think are upcoming but Discord no longer has.
+    for (const row of this.store.upcoming()) {
+      if (live.has(row.discordEventId)) continue;
+      const status: EventStatus = (row.endAt ?? row.startAt) < Date.now() ? 'finished' : 'cancelled';
+      await this.afterChange(this.store.setStatus(row.id, status));
+    }
+
+    await this.board.redraw();
+    log.info('Startup sync done');
+  }
+
+  private async syncInterested(e: GuildScheduledEvent, event: EventRow, quiet: boolean) {
+    const subscribers = new Map<string, User>();
+    let after: string | undefined;
+    for (;;) {
+      const page = await e.fetchSubscribers({ limit: 100, after, withMember: true });
+      for (const s of page.values()) {
+        if (!s.user.bot) subscribers.set(s.user.id, s.user);
+      }
+      if (page.size < 100) break;
+      after = page.lastKey();
+    }
+
+    const roster = this.rsvp.roster(event);
+    const onList = new Set([...roster.going, ...roster.maybe, ...roster.waitlist].map((r) => r.userId));
+
+    for (const [id, user] of subscribers) {
+      if (onList.has(id) || this.rsvp.hasOptedOut(event.id, id)) continue;
+      const fresh = this.rsvp.getEvent(event.id) ?? event;
+      const res = this.rsvp.join(fresh, {
+        userId: id,
+        displayName: await this.displayName(user),
+        source: 'interested',
+      });
+      if (!quiet) {
+        const dm = interestedDm(res.outcome, fresh.title);
+        if (dm) await this.dm(id, dm);
+      }
+      await this.notifyPromoted(fresh, res.promoted);
+    }
+
+    // People who signed up via Interested and have since un-marked it.
+    for (const r of [...roster.going, ...roster.maybe, ...roster.waitlist]) {
+      if (r.source !== 'interested' || subscribers.has(r.userId)) continue;
+      const fresh = this.rsvp.getEvent(event.id) ?? event;
+      const res = this.rsvp.leave(fresh, { userId: r.userId, source: 'interested' });
+      await this.notifyPromoted(fresh, res.promoted);
+    }
+  }
+}
+
+function toStatus(s: GuildScheduledEventStatus): EventStatus {
+  switch (s) {
+    case GuildScheduledEventStatus.Active:
+      return 'active';
+    case GuildScheduledEventStatus.Completed:
+      return 'finished';
+    case GuildScheduledEventStatus.Canceled:
+      return 'cancelled';
+    default:
+      return 'scheduled';
+  }
+}
+
+function toInfo(e: GuildScheduledEvent): ScheduledEventInfo {
+  const location =
+    e.entityType === GuildScheduledEventEntityType.External
+      ? (e.entityMetadata?.location ?? '')
+      : e.channelId
+        ? `<#${e.channelId}>`
+        : '';
+  return {
+    discordEventId: e.id,
+    guildId: e.guildId,
+    title: e.name,
+    description: e.description ?? '',
+    location,
+    startAt: e.scheduledStartTimestamp ?? Date.now(),
+    endAt: e.scheduledEndTimestamp ?? null,
+    hostId: e.creatorId ?? e.client.user.id,
+    status: toStatus(e.status),
+  };
+}

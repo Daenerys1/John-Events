@@ -1,0 +1,235 @@
+import { and, asc, eq } from 'drizzle-orm';
+import type { Db } from '../db/client.js';
+import {
+  eventLog,
+  events,
+  nameOverrides,
+  optOuts,
+  rsvps,
+  type EventRow,
+  type RsvpRow,
+  type RsvpSource,
+  type RsvpStatus,
+} from '../db/schema.js';
+
+export type RsvpOutcome =
+  | 'going'
+  | 'maybe'
+  | 'waitlist'
+  | 'left'
+  | 'already'
+  | 'not_on_list'
+  | 'signups_closed'
+  | 'event_over';
+
+export interface RsvpResult {
+  outcome: RsvpOutcome;
+  /** People moved from Waitlist to Going as a side effect. DM each of them. */
+  promoted: RsvpRow[];
+  /** True when anything changed and the board should be redrawn. */
+  changed: boolean;
+}
+
+export interface Actor {
+  userId: string;
+  displayName: string;
+  source: RsvpSource;
+  /** Admins and the host can add people while signups are closed. */
+  bypassClosed?: boolean;
+}
+
+export interface Roster {
+  going: RsvpRow[];
+  maybe: RsvpRow[];
+  waitlist: RsvpRow[];
+}
+
+const now = () => Date.now();
+
+export class RsvpService {
+  constructor(private readonly db: Db) {}
+
+  getEventByDiscordId(discordEventId: string): EventRow | undefined {
+    return this.db.select().from(events).where(eq(events.discordEventId, discordEventId)).get();
+  }
+
+  getEvent(id: number): EventRow | undefined {
+    return this.db.select().from(events).where(eq(events.id, id)).get();
+  }
+
+  /** Going (host first, then signup order), Maybe and Waitlist (signup order). */
+  roster(event: EventRow): Roster {
+    const rows = this.db
+      .select()
+      .from(rsvps)
+      .where(eq(rsvps.eventId, event.id))
+      .orderBy(asc(rsvps.createdAt), asc(rsvps.id))
+      .all();
+    const going = rows.filter((r) => r.status === 'going');
+    going.sort((a, b) => Number(b.userId === event.hostId) - Number(a.userId === event.hostId));
+    return {
+      going,
+      maybe: rows.filter((r) => r.status === 'maybe'),
+      waitlist: rows.filter((r) => r.status === 'waitlist'),
+    };
+  }
+
+  /** Name to show in lists: admin override, else the snapshot taken when they last acted. */
+  nameFor(row: Pick<RsvpRow, 'userId' | 'displayName'>): string {
+    const o = this.db.select().from(nameOverrides).where(eq(nameOverrides.userId, row.userId)).get();
+    return o?.displayName ?? row.displayName;
+  }
+
+  isFull(event: EventRow): boolean {
+    return event.cap != null && this.goingCount(event.id) >= event.cap;
+  }
+
+  /** Join = Going if there's room, otherwise the waitlist. */
+  join(event: EventRow, actor: Actor): RsvpResult {
+    return this.db.transaction(() => {
+      if (event.status === 'cancelled' || event.status === 'finished') return result('event_over');
+      const existing = this.find(event.id, actor.userId);
+      if (existing?.status === 'going') return this.touch(existing, actor, 'already');
+      if (!event.signupsOpen && !actor.bypassClosed) return result('signups_closed');
+
+      const hasRoom = event.cap == null || this.goingCount(event.id) < event.cap;
+      const status: RsvpStatus = hasRoom ? 'going' : 'waitlist';
+      if (existing?.status === 'waitlist' && status === 'waitlist') {
+        return this.touch(existing, actor, 'already');
+      }
+      this.upsert(event.id, actor, status, existing);
+      this.log(event.id, actor, status === 'going' ? 'joined → going' : 'joined → waitlist');
+      return result(status, [], true);
+    });
+  }
+
+  maybe(event: EventRow, actor: Actor): RsvpResult {
+    return this.db.transaction(() => {
+      if (event.status === 'cancelled' || event.status === 'finished') return result('event_over');
+      const existing = this.find(event.id, actor.userId);
+      if (existing?.status === 'maybe') return this.touch(existing, actor, 'already');
+      if (!existing && !event.signupsOpen && !actor.bypassClosed) return result('signups_closed');
+
+      this.upsert(event.id, actor, 'maybe', existing);
+      this.log(event.id, actor, existing ? `${existing.status} → maybe` : 'joined → maybe');
+      const promoted = existing?.status === 'going' ? this.promote(event) : [];
+      return result('maybe', promoted, true);
+    });
+  }
+
+  leave(event: EventRow, actor: Pick<Actor, 'userId' | 'source'>): RsvpResult {
+    return this.db.transaction(() => {
+      const existing = this.find(event.id, actor.userId);
+      if (!existing) return result('not_on_list');
+      this.db.delete(rsvps).where(eq(rsvps.id, existing.id)).run();
+      if (actor.source !== 'interested') {
+        this.db.insert(optOuts).values({ eventId: event.id, userId: actor.userId }).onConflictDoNothing().run();
+      }
+      this.log(event.id, actor, `left (was ${existing.status})`);
+      const promoted = existing.status === 'going' ? this.promote(event) : [];
+      return result('left', promoted, true);
+    });
+  }
+
+  /**
+   * Fill open Going spots from the front of the waitlist.
+   * Call after anything that frees a spot or raises the cap.
+   */
+  promote(event: EventRow): RsvpRow[] {
+    const fresh = this.getEvent(event.id) ?? event;
+    if (fresh.status === 'cancelled' || fresh.status === 'finished') return [];
+    const promoted: RsvpRow[] = [];
+    const waitlist = this.db
+      .select()
+      .from(rsvps)
+      .where(and(eq(rsvps.eventId, fresh.id), eq(rsvps.status, 'waitlist')))
+      .orderBy(asc(rsvps.createdAt), asc(rsvps.id))
+      .all();
+    for (const w of waitlist) {
+      if (fresh.cap != null && this.goingCount(fresh.id) >= fresh.cap) break;
+      const t = now();
+      this.db.update(rsvps).set({ status: 'going', updatedAt: t }).where(eq(rsvps.id, w.id)).run();
+      this.log(fresh.id, { userId: w.userId, source: 'button' }, 'waitlist → going (spot opened)', 'auto');
+      promoted.push({ ...w, status: 'going', updatedAt: t });
+    }
+    return promoted;
+  }
+
+  hasOptedOut(eventId: number, userId: string): boolean {
+    return !!this.db
+      .select()
+      .from(optOuts)
+      .where(and(eq(optOuts.eventId, eventId), eq(optOuts.userId, userId)))
+      .get();
+  }
+
+  // ---- internals ----
+
+  private find(eventId: number, userId: string): RsvpRow | undefined {
+    return this.db
+      .select()
+      .from(rsvps)
+      .where(and(eq(rsvps.eventId, eventId), eq(rsvps.userId, userId)))
+      .get();
+  }
+
+  private goingCount(eventId: number): number {
+    return this.db
+      .select({ id: rsvps.id })
+      .from(rsvps)
+      .where(and(eq(rsvps.eventId, eventId), eq(rsvps.status, 'going')))
+      .all().length;
+  }
+
+  /** Status changes restart your place in line, so the waitlist is first come, first served. */
+  private upsert(eventId: number, actor: Actor, status: RsvpStatus, existing?: RsvpRow) {
+    const t = now();
+    this.db
+      .delete(optOuts)
+      .where(and(eq(optOuts.eventId, eventId), eq(optOuts.userId, actor.userId)))
+      .run();
+    if (existing) {
+      this.db
+        .update(rsvps)
+        .set({ status, source: actor.source, displayName: actor.displayName, createdAt: t, updatedAt: t })
+        .where(eq(rsvps.id, existing.id))
+        .run();
+    } else {
+      this.db
+        .insert(rsvps)
+        .values({
+          eventId,
+          userId: actor.userId,
+          status,
+          source: actor.source,
+          displayName: actor.displayName,
+          createdAt: t,
+          updatedAt: t,
+        })
+        .run();
+    }
+  }
+
+  private touch(existing: RsvpRow, actor: Actor, outcome: RsvpOutcome): RsvpResult {
+    const renamed = existing.displayName !== actor.displayName;
+    if (renamed) {
+      this.db
+        .update(rsvps)
+        .set({ displayName: actor.displayName })
+        .where(eq(rsvps.id, existing.id))
+        .run();
+    }
+    return result(outcome, [], renamed);
+  }
+
+  private log(eventId: number, actor: Pick<Actor, 'userId' | 'source'>, action: string, via?: string) {
+    this.db
+      .insert(eventLog)
+      .values({ eventId, at: now(), actorId: actor.userId, action, via: via ?? actor.source })
+      .run();
+  }
+}
+
+function result(outcome: RsvpOutcome, promoted: RsvpRow[] = [], changed = false): RsvpResult {
+  return { outcome, promoted, changed: changed || promoted.length > 0 };
+}

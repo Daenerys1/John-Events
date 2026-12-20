@@ -1,0 +1,101 @@
+import { sql } from 'drizzle-orm';
+import { integer, primaryKey, sqliteTable, text, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+
+export type EventStatus = 'scheduled' | 'active' | 'finished' | 'cancelled';
+export type RsvpStatus = 'going' | 'maybe' | 'waitlist';
+export type RsvpSource = 'interested' | 'button' | 'host' | 'admin' | 'web';
+
+/** One row per Discord scheduled event the bot manages. */
+export const events = sqliteTable(
+  'events',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    discordEventId: text('discord_event_id').notNull().unique(),
+    guildId: text('guild_id').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    location: text('location').notNull().default(''),
+    /** Epoch milliseconds (UTC). */
+    startAt: integer('start_at').notNull(),
+    endAt: integer('end_at'),
+    hostId: text('host_id').notNull(),
+    /** Max Going. null = no limit. */
+    cap: integer('cap'),
+    signupsOpen: integer('signups_open', { mode: 'boolean' }).notNull().default(true),
+    status: text('status').$type<EventStatus>().notNull().default('scheduled'),
+    /** 'weekly' | 'biweekly' | 'monthly' | null. Used from build step 4. */
+    repeat: text('repeat'),
+    forumThreadId: text('forum_thread_id'),
+    newEventsMessageId: text('new_events_message_id'),
+    createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
+  },
+  (t) => [index('events_start_idx').on(t.startAt)],
+);
+
+/** One row per person per event. Position in line = createdAt (then id). */
+export const rsvps = sqliteTable(
+  'rsvps',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    eventId: integer('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    status: text('status').$type<RsvpStatus>().notNull(),
+    source: text('source').$type<RsvpSource>().notNull(),
+    /** Snapshot of the server display name, refreshed whenever they act. */
+    displayName: text('display_name').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [uniqueIndex('rsvps_event_user_idx').on(t.eventId, t.userId)],
+);
+
+/**
+ * People who left with the Leave button while still marked Interested on Discord
+ * (the bot can't un-mark them). Startup sync skips them so they aren't re-added.
+ * Cleared when they sign up again.
+ */
+export const optOuts = sqliteTable(
+  'opt_outs',
+  {
+    eventId: integer('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.userId] })],
+);
+
+/** Admin-set names shown in RSVP lists instead of usernames (build step 5 adds the UI). */
+export const nameOverrides = sqliteTable('name_overrides', {
+  userId: text('user_id').primaryKey(),
+  displayName: text('display_name').notNull(),
+});
+
+/** Messages the bot owns for the #events board, in page order. */
+export const boardMessages = sqliteTable(
+  'board_messages',
+  {
+    channelId: text('channel_id').notNull(),
+    messageId: text('message_id').notNull(),
+    page: integer('page').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.channelId, t.page] })],
+);
+
+/** Activity history per event, shown on the settings page later. */
+export const eventLog = sqliteTable('event_log', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  eventId: integer('event_id')
+    .notNull()
+    .references(() => events.id, { onDelete: 'cascade' }),
+  at: integer('at').notNull(),
+  actorId: text('actor_id'),
+  action: text('action').notNull(),
+  detail: text('detail').notNull().default(''),
+  via: text('via').notNull(),
+});
+
+export type EventRow = typeof events.$inferSelect;
+export type RsvpRow = typeof rsvps.$inferSelect;

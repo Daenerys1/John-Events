@@ -1,0 +1,117 @@
+# John-Events: event manager Discord bot
+
+We're rebuilding an existing "Event-Manager" Discord bot (its owner is shutting it down and there's no source) by
+reverse engineering its outputs. This file is the locked v1 scope plus working rules. Read it before changing anything.
+Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
+
+## Hard rules
+
+- **Never ping @everyone, @here or roles.** The client sets `allowedMentions: { parse: [] }` globally. When something
+  must ping people (reminders, announcements), pass the RSVP'd user IDs explicitly in `allowedMentions.users`.
+- **One server only.** `GUILD_ID` in env. Ignore events from any other guild.
+- **Pacific time by default** (`TIMEZONE=America/Los_Angeles`, via Luxon so DST is right). No language preference.
+- **Never commit secrets.** Token and IDs come from env vars; `.env.example` lists them.
+- Test in a test server before the main server.
+- Bot permissions needed: View Channels, Send Messages, Read Message History, Create Public Threads / Send in Threads,
+  Manage Threads (forum tags, rename), Pin Messages, Create Polls, Create Events + Manage Events.
+
+## How it's triggered
+
+- Events are made with **Discord's built-in event creator** (the "Events" tab). No slash commands.
+- Marking **Interested** on the Discord event = signing up. The bot DMs:
+  "You're on the list for **{event}**. Marking yourself Interested on Discord signed you up. To leave, use the Leave
+  button on the signup message — un-marking Interested works too."
+- Un-marking Interested or pressing Leave removes you. (The bot can't un-mark Interested for someone, so a Leave-button
+  exit is remembered in `opt_outs` and startup sync won't re-add them.)
+- Discord's event form has no RSVP limit field, so for now the cap is parsed from the description
+  (`Limit: 10`, `Max 6`, `12 spots`; see `src/events/cap.ts`). The settings site will set it directly later.
+
+## What the bot posts
+
+**Signup card** (private, from Details): title, description, 🗓️ full date with start–end (Discord timestamps),
+📍 location, **Host:** @mention, **Going — N** / "Nobody yet.", buttons **Join** (blue), **Maybe**, **Leave**.
+
+**Private replies** (Events.txt wording; Discord adds "Only you can see this"):
+- Going: "You signed up as 'Going' to 'Event Name'!"
+- Maybe: "You signed up as 'Maybe' to 'Event Name'! You won't be added to the forum until you select 'Going'"
+- Waitlist: "You signed up for the 'Waitlist' to 'Event Name'! You will be added to 'Going' if a spot opens up."
+- "You are already signed up — no change." / "You are off the list."
+
+**#events** (read only board): one live-edited list of every upcoming event, separated by lines. Each entry:
+**bold title**, 🗓️ `Fri 1/1 8pm`, 📍 location, 💬 forum post link, ✅ **Going** (count or `50/50`), 🙋 **Maybe**,
+❌ **Waitlist**. Host listed first and underlined. Buttons on each: Join, Maybe, Leave, Details.
+(Built with Components V2; 40 components per message, so 5 events per message, multiple messages if needed.)
+
+**#new-events**: one plain message per new event, same lines as #events without buttons, edited live.
+
+**#event-forum** (forum channel): one post per event named `Title — 12/20 10am`; renamed `[Full] Title — …` when full.
+Tags: open, full, finished, cancelled. Going people are added to the thread; Maybe people are not.
+Members can still make their own posts there.
+
+**#event-reminders** (read only): "{title} starts in an hour" and "{title} is starting now". Big title,
+🗓️ `11:00 AM · location`, then @mentions of everyone Going.
+
+**#past-events** (read only): one line per finished event a few hours after it ends:
+**Title** - `Sun 12/13 10pm (weekly)` 📍 location 💬 forum link · `7` (or `10/10`) 👥 names, host underlined.
+
+**#event-management** (visible to hosts for their own events, mods/admins for all): paginated embed ("Page 1 of 5"),
+**Settings →** link to the website per event, buttons Edit, Repeat (shows 🔁 Repeats weekly once set),
+Close signups, Cancel (red).
+
+**Names**: lists show short display names (admin overridable, `name_overrides` table); reminders ping the real accounts.
+
+## Waitlist and recurring
+
+- Cap reached → new joins go to the waitlist. When someone leaves Going (or switches to Maybe, or the cap rises),
+  the first person on the waitlist moves up and gets a DM: "Hey, a spot opened up! You're off the waitlist and in **{event}**."
+- Recurring (weekly, biweekly, monthly): after each occurrence every RSVP is cleared except the host.
+
+## Settings website (v1: settings only)
+
+Discord OAuth login scoped to the one server, a My events list (admins see everything), and a settings page per event:
+- Details (pencil to edit): Title, Picture, When (date, time, tz), Where (+ map link), Places (cap or "No limit"),
+  Repeats (none/weekly/biweekly/monthly), About. Status badge (SIGNUPS OPEN).
+- Toggles: Signups open/closed; Potluck sheet on/off; Roles to sign up to on/off; Tell me who joins and leaves (DM the
+  host) by DM/off; Cancel event button.
+- Roster: Going (sort by signup order or A–Z, host tagged HOST), Waitlist ("Nobody waiting."), Maybe, add/invite
+  someone, Log (joins, leaves, edits, with "via").
+- Message people: Message or Poll tab. Text up to 1,500 chars + up to 4 images (8 MB total). To: Going, optionally
+  Maybe. How: forum thread with pings, or DM each person (no quota). Polls are Discord's native polls
+  (answers up to 55 chars, up to 10 answers, open N hours default 24 max 768, multi-answer checkbox).
+- Roles: host-defined roles ("Setup (6:00)", "teardown") each with optional cap and a "Counts toward Going" dropdown.
+  Turning roles off warns "Take the roles off the event? The roles and who took them are kept, and come back if you
+  turn them on again." Data is hidden, never deleted.
+- Potluck: a public, anyone-can-edit Google Sheet (Name, Category, Item, Qty) created in the owner's Google account
+  (service accounts have no Drive quota), linked and pinned in the event's forum thread. Honor system. v1 sends one
+  general "bring something" reminder to everyone Going.
+
+Later (not v1): month calendar (first add-on), multi server, picture upload / AI banners, avatars, potluck per-person
+tracking and nudges, replies view, forum chat mirror.
+
+## Stack
+
+TypeScript on Node 20+, discord.js v14, SQLite via Drizzle ORM (better-sqlite3), Luxon. Later: Fastify API + React
+(Vite) settings site in the same process, Discord OAuth2, DB-backed scheduler loop, googleapis with the owner's OAuth
+refresh token. Hosting: one small always-on box with a persistent disk.
+
+## Build order
+
+1. ✅ Skeleton: project setup, database, bot that listens for scheduled event and Interested changes.
+2. ✅ RSVPs: signup card, Join/Maybe/Leave/Details, private replies, signup DM, caps, waitlist, promotion DM.
+   (The #events board and #new-events post landed here too.)
+3. Channels: forum post per event with tags and [Full], adding Going people to the thread.
+4. Timers: reminders (1h before and at start), #past-events archive, recurring reset.
+5. #event-management panel and admin powers, including name overrides.
+6. Website: login, My events, settings page (details, toggles, roster, log, roles), messages, polls.
+7. Potluck Google Sheet and the bring-something reminder.
+8. Then: the calendar.
+
+## Code map
+
+- `src/index.ts` entry. `src/config.ts` env.
+- `src/db/schema.ts` tables; `drizzle/` migrations (run automatically on start). After changing the schema:
+  `npm run db:generate -- --name <change>`.
+- `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows.
+- `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
+  `text.ts` user-facing wording, `board.ts` the #events board.
+- `npm test` (vitest), `npm run typecheck`, `npm run dev` (tsx watch).

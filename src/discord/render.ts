@@ -1,0 +1,156 @@
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ContainerBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
+  TextDisplayBuilder,
+  escapeMarkdown,
+} from 'discord.js';
+import type { EventRow } from '../db/schema.js';
+import type { Roster, RsvpService } from '../rsvp/service.js';
+import { boardDate, discordTs } from '../util/time.js';
+
+export const ACCENT = 0x5865f2;
+
+export type RsvpAction = 'join' | 'maybe' | 'leave' | 'details';
+export const customId = (action: RsvpAction, eventId: number) => `rsvp:${action}:${eventId}`;
+export function parseCustomId(id: string): { action: RsvpAction; eventId: number } | null {
+  const m = /^rsvp:(join|maybe|leave|details):(\d+)$/.exec(id);
+  return m ? { action: m[1] as RsvpAction, eventId: Number(m[2]) } : null;
+}
+
+export interface RenderCtx {
+  rsvp: RsvpService;
+  timezone: string;
+  guildId: string;
+}
+
+function names(ctx: RenderCtx, event: EventRow, rows: Roster['going']): string {
+  return rows
+    .map((r) => {
+      const n = escapeMarkdown(ctx.rsvp.nameFor(r));
+      return r.userId === event.hostId ? `__${n}__` : n;
+    })
+    .join(', ');
+}
+
+function goingCount(event: EventRow, roster: Roster): string {
+  return event.cap != null ? `${roster.going.length}/${event.cap}` : `${roster.going.length}`;
+}
+
+/**
+ * The lines shared by the #events board and #new-events, matching the old bot:
+ *   **Title** / 🗓️ Fri 1/1 8pm / 📍 place / 💬 forum / ✅ Going (n): … / 🙋 Maybe: … / ❌ Waitlist: …
+ */
+export function eventLines(ctx: RenderCtx, event: EventRow, opts: { withTitle?: boolean } = {}): string {
+  const roster = ctx.rsvp.roster(event);
+  const lines: string[] = [];
+  if (opts.withTitle !== false) lines.push(`**${escapeMarkdown(event.title)}**`);
+  lines.push(`🗓️ ${boardDate(event.startAt, ctx.timezone)}`);
+  if (event.location) lines.push(`📍 ${event.location}`);
+  if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
+  const going = names(ctx, event, roster.going);
+  lines.push(`✅ **Going** (${goingCount(event, roster)})${going ? `: ${going}` : ''}`);
+  if (roster.maybe.length) lines.push(`🙋 **Maybe**: ${names(ctx, event, roster.maybe)}`);
+  if (roster.waitlist.length) lines.push(`❌ **Waitlist**: ${names(ctx, event, roster.waitlist)}`);
+  if (!event.signupsOpen) lines.push('🔒 Signups closed');
+  return lines.join('\n');
+}
+
+export function rsvpButtons(eventId: number, withDetails: boolean) {
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(customId('join', eventId)).setLabel('Join').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(customId('maybe', eventId)).setLabel('Maybe').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(customId('leave', eventId)).setLabel('Leave').setStyle(ButtonStyle.Secondary),
+  );
+  if (withDetails) {
+    row.addComponents(
+      new ButtonBuilder()
+        .setCustomId(customId('details', eventId))
+        .setLabel('Details')
+        .setStyle(ButtonStyle.Secondary),
+    );
+  }
+  return row;
+}
+
+/*
+ * Components V2 limits: 40 components per message (nested ones count) and 4000 characters of text.
+ * Each board entry costs 7 (text + row + 4 buttons + separator), so 5 entries per message.
+ */
+const MAX_EVENTS_PER_PAGE = 5;
+const MAX_TEXT_PER_PAGE = 3800;
+
+/** Splits upcoming events into board pages, each one message holding one container. */
+export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuilder[] {
+  if (upcoming.length === 0) {
+    return [
+      new ContainerBuilder()
+        .setAccentColor(ACCENT)
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(
+            'No upcoming events yet. Make one from the **Events** tab at the top of the channel list!',
+          ),
+        ),
+    ];
+  }
+
+  const pages: ContainerBuilder[] = [];
+  let current: ContainerBuilder | null = null;
+  let count = 0;
+  let chars = 0;
+  for (const event of upcoming) {
+    let text = eventLines(ctx, event);
+    if (text.length > MAX_TEXT_PER_PAGE) text = text.slice(0, MAX_TEXT_PER_PAGE - 1) + '…';
+    if (!current || count >= MAX_EVENTS_PER_PAGE || chars + text.length > MAX_TEXT_PER_PAGE) {
+      current = new ContainerBuilder().setAccentColor(ACCENT);
+      pages.push(current);
+      count = 0;
+      chars = 0;
+    } else {
+      current.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
+    }
+    current.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+    current.addActionRowComponents(rsvpButtons(event.id, true));
+    count++;
+    chars += text.length;
+  }
+  return pages;
+}
+
+/** Plain #new-events post (no buttons), edited live as RSVPs change. */
+export function newEventsMessage(ctx: RenderCtx, event: EventRow): string {
+  if (event.status === 'cancelled') {
+    return `~~**${escapeMarkdown(event.title)}**~~ — cancelled\n🗓️ ~~${boardDate(event.startAt, ctx.timezone)}~~`;
+  }
+  return eventLines(ctx, event).slice(0, 2000);
+}
+
+/** The private signup card shown by Details: full info plus Join/Maybe/Leave. */
+export function signupCard(ctx: RenderCtx, event: EventRow): ContainerBuilder {
+  const roster = ctx.rsvp.roster(event);
+  const when = event.endAt
+    ? `${discordTs(event.startAt, 'F')} – ${discordTs(event.endAt, 't')}`
+    : discordTs(event.startAt, 'F');
+  const head = [`## ${escapeMarkdown(event.title)}`];
+  if (event.description) head.push(event.description.slice(0, 1500));
+  head.push('', `🗓️ ${when}`);
+  if (event.location) head.push(`📍 ${event.location}`);
+  head.push(`**Host:** <@${event.hostId}>`);
+  if (event.cap != null) head.push(`**Places:** ${event.cap}`);
+  if (!event.signupsOpen) head.push('🔒 Signups are closed');
+
+  const body = [`### Going — ${goingCount(event, roster)}`, names(ctx, event, roster.going) || 'Nobody yet.'];
+  if (roster.maybe.length) body.push('', `**Maybe — ${roster.maybe.length}**`, names(ctx, event, roster.maybe));
+  if (roster.waitlist.length) {
+    body.push('', `**Waitlist — ${roster.waitlist.length}**`, names(ctx, event, roster.waitlist));
+  }
+
+  return new ContainerBuilder()
+    .setAccentColor(ACCENT)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(head.join('\n').slice(0, 1900)))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(body.join('\n').slice(0, 1900)))
+    .addActionRowComponents(rsvpButtons(event.id, false));
+}
