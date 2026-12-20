@@ -147,9 +147,18 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
    the rollover). Your Going is highlighted. Click → details with Open in Discord, Forum post, Potluck sheet, and
    Settings for host/mods. Signing up stays in Discord. Phones get a day-by-day list instead of the grid.
 
+## Hosting
+
+Free, on a volunteer's always-on Windows PC (`docs/hosting-windows.md`). `deploy/windows/setup.ps1` (admin) builds,
+locks `.env`, disables sleep, and registers a `John-Events` scheduled task (SYSTEM, at boot) running `run.ps1`, a
+restart loop writing `logs/`. `bot.ps1` = status/logs/start/stop/restart/update/backup/uninstall. Website goes public
+through Tailscale Funnel (`tailscale funnel --bg 3000`, owner's tailnet, machine named `john-events`), so
+`WEBSITE_URL` survives moving PCs. Daily online DB backups to `data/backups/` (`src/db/backup.ts`, 14 kept);
+`npm run backup` for a one-off. Never run two copies with the same token.
+
 ## Code map
 
-- `src/index.ts` entry. `src/config.ts` env.
+- `src/index.ts` entry. `src/config.ts` env. `src/db/backup.ts` daily backups. `deploy/windows/` hosting scripts.
 - `src/db/schema.ts` tables; `drizzle/` migrations (run automatically on start). After changing the schema:
   `npm run db:generate -- --name <change>`.
 - `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows. `src/events/roles.ts` sign-up roles.

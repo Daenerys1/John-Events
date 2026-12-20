@@ -1,5 +1,6 @@
 import { loadConfig } from './config.js';
-import { openDb } from './db/client.js';
+import { startDailyBackups } from './db/backup.js';
+import { openDb, sqliteOf } from './db/client.js';
 import { EventBot } from './discord/bot.js';
 import { log } from './util/log.js';
 import { buildServer } from './web/server.js';
@@ -7,9 +8,11 @@ import { buildServer } from './web/server.js';
 const config = loadConfig();
 const db = openDb(config.databasePath);
 const bot = new EventBot(config, db);
+const stopBackups = startDailyBackups(sqliteOf(db), config.databasePath);
 
 async function shutdown(signal: string) {
   log.info(`${signal} received, shutting down`);
+  stopBackups();
   await bot.stop().catch(() => undefined);
   process.exit(0);
 }
