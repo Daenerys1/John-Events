@@ -13,6 +13,7 @@ import type { EventRow } from '../db/schema.js';
 import type { Roster, RsvpService } from '../rsvp/service.js';
 import { boardDate, discordTs, shortDate } from '../util/time.js';
 import { repeatLabel } from '../events/recurrence.js';
+import { endsAt, isLive } from '../events/store.js';
 
 export const ACCENT = 0x5865f2;
 
@@ -49,11 +50,12 @@ function goingCount(event: EventRow, roster: Roster): string {
 export function eventLines(
   ctx: RenderCtx,
   event: EventRow,
-  opts: { withTitle?: boolean; titleSuffix?: string; showRepeat?: boolean } = {},
+  opts: { withTitle?: boolean; titleSuffix?: string; showRepeat?: boolean; live?: boolean } = {},
 ): string {
   const roster = ctx.rsvp.roster(event);
   const lines: string[] = [];
   if (opts.withTitle !== false) lines.push(`**${escapeMarkdown(event.title)}**${opts.titleSuffix ?? ''}`);
+  if (opts.live) lines.push(`🔴 **Happening now** · until ${discordTs(endsAt(event), 't')}`);
   lines.push(`🗓️ ${boardDate(event.startAt, ctx.timezone)}${opts.showRepeat ? repeatLabel(event.repeat) : ''}`);
   if (event.location) lines.push(`📍 ${event.location}`);
   if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
@@ -108,7 +110,7 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
   let count = 0;
   let chars = 0;
   for (const event of upcoming) {
-    let text = eventLines(ctx, event);
+    let text = eventLines(ctx, event, { live: isLive(event) });
     if (text.length > MAX_TEXT_PER_PAGE) text = text.slice(0, MAX_TEXT_PER_PAGE - 1) + '…';
     if (!current || count >= MAX_EVENTS_PER_PAGE || chars + text.length > MAX_TEXT_PER_PAGE) {
       current = new ContainerBuilder().setAccentColor(ACCENT);
@@ -124,6 +126,14 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
     chars += text.length;
   }
   return pages;
+}
+
+/** The "happening now" post in #events (no pings; the reminders channel does those). Deleted when it ends. */
+export function liveMessage(event: EventRow): string {
+  const lines = [`🔴 **${escapeMarkdown(event.title)}** is happening right now!`];
+  lines.push(`🗓️ until ${discordTs(endsAt(event), 't')}${event.location ? ` · 📍 ${event.location}` : ''}`);
+  if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
+  return lines.join('\n');
 }
 
 /** Plain #new-events post (no buttons), edited live as RSVPs change. */

@@ -45,6 +45,9 @@ export const events = sqliteTable(
     potluckMessageId: text('potluck_message_id'),
     /** "Bring something" reminder sent for the current occurrence. */
     potluckReminderSent: integer('potluck_reminder_sent', { mode: 'boolean' }).notNull().default(false),
+    /** "Happening now" notice in #events: posted for this occurrence, and its message (deleted when it ends). */
+    liveAnnounced: integer('live_announced', { mode: 'boolean' }).notNull().default(false),
+    liveMessageId: text('live_message_id'),
     quietImport: integer('quiet_import', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
   },

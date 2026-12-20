@@ -104,6 +104,7 @@ Short version, in an admin PowerShell in the project folder: `powershell -Execut
   Fill the cap and it becomes `[Full] …` tagged `full` (Discord only allows about 2 renames per 10 minutes, so a
   quick full/not-full flip can take a few minutes to show). Cancel the event and it gets the `cancelled` tag.
 - Events that existed before you set `FORUM_CHANNEL_ID` get their post when the bot restarts.
+- When an event starts, #events marks it `🔴 Happening now` and posts "X is happening right now!" (removed when it ends).
 - Make an event starting in ~65 minutes: at 1h before, #event-reminders gets "X starts in an hour" pinging everyone
   Going; at the start time, "X is starting now".
 - 3 hours after it ends, #past-events gets one line with who went, and the forum post is tagged `finished`.

@@ -41,6 +41,9 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 **bold title**, 🗓️ `Fri 1/1 8pm`, 📍 location, 💬 forum post link, ✅ **Going** (count or `50/50`), 🙋 **Maybe**,
 ❌ **Waitlist**. Host listed first and underlined. Buttons on each: Join, Maybe, Leave, Details.
 (Built with Components V2; 40 components per message, so 5 events per message, multiple messages if needed.)
+While an event is on (started on Discord, or between its start and end) its entry shows `🔴 Happening now · until 10pm`,
+and the bot posts "🔴 **Title** is happening right now!" (time, place, forum link; no pings) in #events, deleted when it
+ends or is cancelled (timers `go-live` / `end-live`, `live_announced` / `live_message_id` on the event row).
 
 **#new-events**: one plain message per new event, same lines as #events without buttons, edited live.
 
