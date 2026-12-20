@@ -22,6 +22,8 @@ describe('parseCap', () => {
     ['Bring snacks\nmax 6', 6],
     ['Only 12 spots!', 12],
     ['spots: 4', 4],
+    ['Board games night. Limit: 6', 6],
+    ['We hit max fun at 9pm', null],
     ['Come hang', null],
     ['', null],
   ])('%s -> %s', (d, n) => expect(parseCap(d)).toBe(n));

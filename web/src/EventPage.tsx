@@ -1,0 +1,663 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { ApiError, api, type Detail, type Person, type SendReport } from './api';
+import { StatusBadge } from './App';
+
+type Run = <T>(fn: () => Promise<T>, done?: (r: T) => string | void) => Promise<void>;
+
+export function EventPage({ id, go }: { id: number; go: (to: string) => void }) {
+  const [d, setD] = useState<Detail | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.event(id).then(setD).catch((e: ApiError) => setError(e.message));
+  }, [id]);
+
+  /** Runs a change; if it returns a fresh Detail, show it. */
+  const run: Run = async (fn, done) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const r = await fn();
+      if (r && typeof r === 'object' && 'event' in (r as object)) setD(r as unknown as Detail);
+      const msg = done?.(r);
+      if (msg) setNotice(msg);
+      const warning = (r as unknown as { warning?: string } | undefined)?.warning;
+      if (warning) setError(warning);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!d) return error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>;
+  const e = d.event;
+  const live = e.status === 'scheduled' || e.status === 'active';
+
+  return (
+    <div className={busy ? 'busy' : ''}>
+      <button className="link back" onClick={() => go('/events')}>
+        ← My events
+      </button>
+      <div className="row spread">
+        <h1>{e.title}</h1>
+        <StatusBadge status={e.status} signupsOpen={e.signupsOpen} />
+      </div>
+      <p className="muted">
+        Hosted by {e.host.name} · <a href={e.discordUrl}>Discord event</a>
+        {e.forumUrl && (
+          <>
+            {' '}
+            · <a href={e.forumUrl}>Forum post</a>
+          </>
+        )}
+      </p>
+      {error && <p className="error">{error}</p>}
+      {notice && <p className="notice">{notice}</p>}
+
+      <div className="grid">
+        <div className="col">
+          <Details d={d} run={run} live={live} />
+          <Roster d={d} run={run} />
+          {e.rolesEnabled && <Roles d={d} run={run} />}
+          <MessagePeople d={d} run={run} />
+        </div>
+        <div className="col side">
+          <Settings d={d} run={run} live={live} />
+          <Log d={d} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
+  return (
+    <section className="card">
+      <div className="row spread">
+        <h2>{title}</h2>
+        {right}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ details
+
+function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
+  const e = d.event;
+  const [editing, setEditing] = useState(false);
+  const [f, setF] = useState(() => formFrom(d));
+  useEffect(() => setF(formFrom(d)), [d]);
+
+  if (editing) {
+    return (
+      <Section title="Event details">
+        <form
+          className="form"
+          onSubmit={(ev) => {
+            ev.preventDefault();
+            void run(
+              () =>
+                api.edit(e.id, {
+                  title: f.title,
+                  description: f.description,
+                  location: f.location,
+                  when: f.when,
+                  cap: f.cap === '' ? null : Number(f.cap),
+                  repeat: e.discordRepeats ? e.repeat : f.repeat || null,
+                }),
+              () => {
+                setEditing(false);
+                return 'Saved. The Discord event is updated too.';
+              },
+            );
+          }}
+        >
+          <label>
+            Title
+            <input value={f.title} maxLength={100} required onChange={(x) => setF({ ...f, title: x.target.value })} />
+          </label>
+          <label>
+            When <span className="muted">({e.timezone.replace('_', ' ')})</span>
+            <input type="datetime-local" value={f.when} required onChange={(x) => setF({ ...f, when: x.target.value })} />
+          </label>
+          <label>
+            Where
+            <input value={f.location} maxLength={100} onChange={(x) => setF({ ...f, location: x.target.value })} />
+          </label>
+          <label>
+            Places <span className="muted">(empty = no limit)</span>
+            <input type="number" min={1} value={f.cap} onChange={(x) => setF({ ...f, cap: x.target.value })} />
+          </label>
+          <label>
+            Repeats
+            <select value={f.repeat} disabled={e.discordRepeats} onChange={(x) => setF({ ...f, repeat: x.target.value })}>
+              <option value="">does not repeat</option>
+              <option value="weekly">weekly</option>
+              <option value="biweekly">every 2 weeks</option>
+              <option value="monthly">monthly</option>
+            </select>
+            {e.discordRepeats && <span className="muted small">Set by the Discord event’s own repeat option.</span>}
+          </label>
+          <label>
+            About
+            <textarea rows={4} maxLength={1000} value={f.description} onChange={(x) => setF({ ...f, description: x.target.value })} />
+          </label>
+          <div className="row">
+            <button className="primary" type="submit">
+              Save
+            </button>
+            <button type="button" onClick={() => setEditing(false)}>
+              Never mind
+            </button>
+          </div>
+        </form>
+      </Section>
+    );
+  }
+
+  return (
+    <Section
+      title="Event details"
+      right={
+        live && (
+          <button className="link" onClick={() => setEditing(true)}>
+            ✏️ Edit
+          </button>
+        )
+      }
+    >
+      <dl className="details">
+        <dt>When</dt>
+        <dd>{e.when}</dd>
+        <dt>Where</dt>
+        <dd>
+          {e.location || <span className="muted">not set</span>}
+          {e.mapUrl && (
+            <>
+              {' '}
+              · <a href={e.mapUrl}>Map</a>
+            </>
+          )}
+        </dd>
+        <dt>Places</dt>
+        <dd>{e.cap ?? 'No limit'}</dd>
+        <dt>Repeats</dt>
+        <dd>{e.repeat ?? 'does not repeat'}</dd>
+        <dt>About</dt>
+        <dd className="pre">{e.description || <span className="muted">nothing yet</span>}</dd>
+      </dl>
+    </Section>
+  );
+}
+
+function formFrom(d: Detail) {
+  return {
+    title: d.event.title,
+    when: d.event.whenInput,
+    location: d.event.location,
+    cap: d.event.cap == null ? '' : String(d.event.cap),
+    repeat: d.event.repeat ?? '',
+    description: d.event.description,
+  };
+}
+
+// ------------------------------------------------------------------ settings
+
+function Settings({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
+  const e = d.event;
+  const [confirmRolesOff, setConfirmRolesOff] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelMsg, setCancelMsg] = useState('');
+  const set = (body: Parameters<typeof api.settings>[1]) => run(() => api.settings(e.id, body));
+
+  return (
+    <Section title="Settings">
+      <Toggle label="Signups" on={e.signupsOpen} onText="Open" offText="Closed" disabled={!live} onChange={(v) => set({ signupsOpen: v })} />
+      <Toggle
+        label="Tell me who joins and leaves"
+        hint="DMs the host when someone signs up or drops."
+        on={e.notifyHost}
+        onText="By DM"
+        offText="Off"
+        onChange={(v) => set({ notifyHost: v })}
+      />
+      <Toggle
+        label="Roles to sign up to"
+        hint="Jobs like setup or teardown, picked from the event’s Details card."
+        on={e.rolesEnabled}
+        onChange={(v) => (v ? set({ rolesEnabled: true }) : setConfirmRolesOff(true))}
+      />
+      <Toggle
+        label="Potluck sheet"
+        hint="A shared Google Sheet for who brings what (coming in the next update)."
+        on={e.potluckEnabled}
+        onChange={(v) => set({ potluckEnabled: v })}
+      />
+      {live && (
+        <button className="danger wide" onClick={() => setCancelling(true)}>
+          Cancel event
+        </button>
+      )}
+
+      {confirmRolesOff && (
+        <Dialog
+          text="Take the roles off the event? The roles and who took them are kept, and come back if you turn them on again."
+          onCancel={() => setConfirmRolesOff(false)}
+          onOk={() => {
+            setConfirmRolesOff(false);
+            void set({ rolesEnabled: false });
+          }}
+        />
+      )}
+      {cancelling && (
+        <Dialog
+          text={`Cancel ${e.title}? Everyone signed up gets tagged in the forum post.`}
+          okText="Cancel the event"
+          danger
+          onCancel={() => setCancelling(false)}
+          onOk={() => {
+            setCancelling(false);
+            void run(
+              () => api.cancel(e.id, cancelMsg),
+              (r) => (r.report ? `Cancelled. Posted in the forum, tagging ${r.report.tagged} people.` : 'Cancelled.'),
+            );
+          }}
+        >
+          <textarea rows={3} placeholder="Message (optional)" maxLength={1500} value={cancelMsg} onChange={(x) => setCancelMsg(x.target.value)} />
+        </Dialog>
+      )}
+    </Section>
+  );
+}
+
+function Toggle(p: { label: string; hint?: string; on: boolean; onText?: string; offText?: string; disabled?: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="toggle-row">
+      <div className="grow">
+        <div>{p.label}</div>
+        {p.hint && <div className="muted small">{p.hint}</div>}
+      </div>
+      <button className={`switch ${p.on ? 'on' : ''}`} disabled={p.disabled} onClick={() => p.onChange(!p.on)} aria-pressed={p.on}>
+        {p.on ? (p.onText ?? 'On') : (p.offText ?? 'Off')}
+      </button>
+    </div>
+  );
+}
+
+function Dialog(p: { text: string; okText?: string; danger?: boolean; children?: ReactNode; onOk: () => void; onCancel: () => void }) {
+  return (
+    <div className="overlay" onClick={p.onCancel}>
+      <div className="card dialog" onClick={(e) => e.stopPropagation()}>
+        <p>{p.text}</p>
+        {p.children}
+        <div className="row end">
+          <button onClick={p.onCancel}>Cancel</button>
+          <button className={p.danger ? 'danger' : 'primary'} onClick={p.onOk}>
+            {p.okText ?? 'Go ahead'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ roster
+
+function Roster({ d, run }: { d: Detail; run: Run }) {
+  const e = d.event;
+  const [sort, setSort] = useState<'order' | 'az'>('order');
+  const [renaming, setRenaming] = useState<Person | null>(null);
+  const [newName, setNewName] = useState('');
+  const sorted = (list: Person[]) =>
+    sort === 'az' ? [...list].sort((a, b) => Number(b.isHost) - Number(a.isHost) || a.name.localeCompare(b.name)) : list;
+  const remove = (p: Person) => run(() => api.removePerson(e.id, p.userId), () => `${p.name} is off the list.`);
+
+  const list = (people: Person[], empty: string) =>
+    people.length === 0 ? (
+      <p className="muted">{empty}</p>
+    ) : (
+      <ul className="people">
+        {sorted(people).map((p) => (
+          <li key={p.userId}>
+            <span className="grow">
+              {p.name} {p.isHost && <span className="badge">HOST</span>}
+            </span>
+            {d.me.isMod && (
+              <button
+                className="link small"
+                onClick={() => {
+                  setRenaming(p);
+                  setNewName(p.name);
+                }}
+              >
+                rename
+              </button>
+            )}
+            {!p.isHost && (
+              <button className="link small" onClick={() => remove(p)}>
+                remove
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+
+  return (
+    <Section
+      title={`Going (${d.roster.going.length}${e.cap != null ? `/${e.cap}` : ''})`}
+      right={
+        <div className="tabs small">
+          <button className={sort === 'order' ? 'active' : ''} onClick={() => setSort('order')}>
+            Signup order
+          </button>
+          <button className={sort === 'az' ? 'active' : ''} onClick={() => setSort('az')}>
+            A to Z
+          </button>
+        </div>
+      }
+    >
+      {list(d.roster.going, 'Nobody yet.')}
+      <h3>Waitlist ({d.roster.waitlist.length})</h3>
+      {list(d.roster.waitlist, 'Nobody waiting.')}
+      <h3>Maybe ({d.roster.maybe.length})</h3>
+      {list(d.roster.maybe, 'Nobody.')}
+      <AddPerson d={d} run={run} />
+      {renaming && (
+        <Dialog
+          text={`What name should show for ${renaming.name} in every event list?`}
+          okText="Save"
+          onCancel={() => setRenaming(null)}
+          onOk={() => {
+            const p = renaming;
+            setRenaming(null);
+            void run(
+              async () => {
+                await api.setName(p.userId, newName.trim() || null);
+                return api.event(e.id);
+              },
+              () => 'Name updated.',
+            );
+          }}
+        >
+          <input value={newName} maxLength={32} placeholder="Leave empty to reset" onChange={(x) => setNewName(x.target.value)} />
+        </Dialog>
+      )}
+    </Section>
+  );
+}
+
+function AddPerson({ d, run }: { d: Detail; run: Run }) {
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState<{ id: string; name: string; avatarUrl: string | null }[]>([]);
+  useEffect(() => {
+    if (q.trim().length < 2) return setFound([]);
+    const t = setTimeout(() => api.members(q).then(setFound).catch(() => setFound([])), 250);
+    return () => clearTimeout(t);
+  }, [q]);
+  return (
+    <div className="add-person">
+      <h3>Add or invite someone</h3>
+      <input placeholder="Search the server by name" value={q} onChange={(x) => setQ(x.target.value)} />
+      {found.length > 0 && (
+        <ul className="people">
+          {found.map((m) => (
+            <li key={m.id}>
+              {m.avatarUrl && <img className="avatar" src={m.avatarUrl} alt="" />}
+              <span className="grow">{m.name}</span>
+              <button
+                className="small"
+                onClick={() => {
+                  setQ('');
+                  void run(() => api.addPerson(d.event.id, m.id), (r) => `${m.name}: ${r.outcome === 'already' ? 'already going' : r.outcome}.`);
+                }}
+              >
+                Add
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ roles
+
+function Roles({ d, run }: { d: Detail; run: Run }) {
+  const e = d.event;
+  const [name, setName] = useState('');
+  const [cap, setCap] = useState('');
+  return (
+    <Section title="Roles">
+      {d.roles.length === 0 && <p className="muted">No roles yet. Add jobs like “Setup (6:00)” or “teardown”.</p>}
+      <ul className="roles">
+        {d.roles.map((r) => (
+          <li key={r.id}>
+            <div className="row spread">
+              <strong>{r.name}</strong>
+              <span className="muted">
+                {r.people.length}
+                {r.cap != null && `/${r.cap}`} taken
+              </span>
+            </div>
+            <div className="muted small">{r.people.join(', ') || 'Nobody yet.'}</div>
+            <div className="row">
+              <select
+                value={r.countsTowardGoing ? 'yes' : 'no'}
+                onChange={(x) => run(() => api.editRole(e.id, r.id, { countsTowardGoing: x.target.value === 'yes' }))}
+              >
+                <option value="yes">Counts toward Going</option>
+                <option value="no">Separate from Going</option>
+              </select>
+              <input
+                className="narrow"
+                type="number"
+                min={1}
+                placeholder="no limit"
+                defaultValue={r.cap ?? ''}
+                onBlur={(x) => {
+                  const v = x.target.value === '' ? null : Number(x.target.value);
+                  if (v !== r.cap) void run(() => api.editRole(e.id, r.id, { cap: v }));
+                }}
+              />
+              <button className="link small" onClick={() => run(() => api.deleteRole(e.id, r.id))}>
+                delete
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="row"
+        onSubmit={(x) => {
+          x.preventDefault();
+          void run(
+            () => api.addRole(e.id, { name, cap: cap === '' ? null : Number(cap), countsTowardGoing: true }),
+            () => {
+              setName('');
+              setCap('');
+            },
+          );
+        }}
+      >
+        <input className="grow" placeholder="New role, e.g. Setup (6:00)" maxLength={80} value={name} onChange={(x) => setName(x.target.value)} required />
+        <input className="narrow" type="number" min={1} placeholder="limit" value={cap} onChange={(x) => setCap(x.target.value)} />
+        <button type="submit">Add</button>
+      </form>
+    </Section>
+  );
+}
+
+// ------------------------------------------------------------------ message people
+
+function MessagePeople({ d, run }: { d: Detail; run: Run }) {
+  const e = d.event;
+  const [tab, setTab] = useState<'message' | 'poll'>('message');
+  const [maybe, setMaybe] = useState(false);
+  const [how, setHow] = useState<'forum' | 'dm'>(e.forumUrl ? 'forum' : 'dm');
+  const [text, setText] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [question, setQuestion] = useState('');
+  const [answers, setAnswers] = useState(['', '', '']);
+  const [hours, setHours] = useState(24);
+  const [multi, setMulti] = useState(false);
+  const who = maybe ? 'going+maybe' : 'going';
+  const count = d.roster.going.length + (maybe ? d.roster.maybe.length : 0);
+  const done = (r: { report: SendReport }) =>
+    `Sent ${r.report.where === 'DMs' ? `as DMs to ${r.report.tagged - r.report.failed} people` : `in the forum post, tagging ${r.report.tagged} people`}${
+      r.report.failed ? ` (${r.report.failed} have DMs turned off)` : ''
+    }.`;
+
+  const audience = (
+    <div className="audience">
+      <div>
+        To: <strong>Going</strong>{' '}
+        <label className="inline">
+          <input type="checkbox" checked={maybe} onChange={(x) => setMaybe(x.target.checked)} /> add Maybe
+        </label>{' '}
+        <span className="muted">({count} people)</span>
+      </div>
+      <div>
+        How:{' '}
+        <label className="inline">
+          <input type="radio" disabled={!e.forumUrl} checked={how === 'forum'} onChange={() => setHow('forum')} /> in the forum post, with pings
+        </label>{' '}
+        <label className="inline">
+          <input type="radio" checked={how === 'dm'} onChange={() => setHow('dm')} /> a private DM to each person
+        </label>
+      </div>
+    </div>
+  );
+
+  return (
+    <Section
+      title="Message people"
+      right={
+        <div className="tabs small">
+          <button className={tab === 'message' ? 'active' : ''} onClick={() => setTab('message')}>
+            Message
+          </button>
+          <button className={tab === 'poll' ? 'active' : ''} onClick={() => setTab('poll')}>
+            Poll
+          </button>
+        </div>
+      }
+    >
+      {tab === 'message' ? (
+        <form
+          className="form"
+          onSubmit={(x) => {
+            x.preventDefault();
+            const form = new FormData();
+            form.set('text', text);
+            form.set('who', who);
+            form.set('how', how);
+            for (const f of files) form.append('images', f, f.name);
+            void run(
+              () => api.message(e.id, form),
+              (r) => {
+                setText('');
+                setFiles([]);
+                return done(r);
+              },
+            );
+          }}
+        >
+          <textarea rows={4} maxLength={d.limits.messageText} value={text} onChange={(x) => setText(x.target.value)} placeholder="What do you want to tell them?" required />
+          <div className="muted small right">
+            {text.length}/{d.limits.messageText}
+          </div>
+          <label>
+            Images <span className="muted">(up to {d.limits.images}, 8 MB total, JPEG, PNG, GIF or WebP)</span>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/gif,image/webp"
+              multiple
+              onChange={(x) => setFiles(Array.from(x.target.files ?? []).slice(0, d.limits.images))}
+            />
+          </label>
+          {audience}
+          <button className="primary" type="submit" disabled={count === 0}>
+            Send
+          </button>
+        </form>
+      ) : (
+        <form
+          className="form"
+          onSubmit={(x) => {
+            x.preventDefault();
+            void run(
+              () => api.poll(e.id, { question, answers: answers.filter((a) => a.trim()), hours, multi, who, how }),
+              (r) => {
+                setQuestion('');
+                setAnswers(['', '', '']);
+                return done(r);
+              },
+            );
+          }}
+        >
+          <label>
+            What do you want to ask?
+            <input value={question} maxLength={300} onChange={(x) => setQuestion(x.target.value)} required />
+          </label>
+          {answers.map((a, i) => (
+            <input
+              key={i}
+              placeholder={`Answer ${i + 1}`}
+              maxLength={d.limits.pollAnswerText}
+              value={a}
+              onChange={(x) => setAnswers(answers.map((v, j) => (j === i ? x.target.value : v)))}
+            />
+          ))}
+          {answers.length < d.limits.pollAnswers && (
+            <button type="button" className="link" onClick={() => setAnswers([...answers, ''])}>
+              + Another answer
+            </button>
+          )}
+          <div className="row">
+            <label className="inline">
+              Open for{' '}
+              <input className="narrow" type="number" min={1} max={d.limits.pollMaxHours} value={hours} onChange={(x) => setHours(Number(x.target.value))} /> hours
+            </label>
+            <label className="inline">
+              <input type="checkbox" checked={multi} onChange={(x) => setMulti(x.target.checked)} /> More than one answer
+            </label>
+          </div>
+          {audience}
+          <p className="muted small">Discord counts the votes.</p>
+          <button className="primary" type="submit" disabled={count === 0}>
+            Send poll
+          </button>
+        </form>
+      )}
+    </Section>
+  );
+}
+
+// ------------------------------------------------------------------ log
+
+function Log({ d }: { d: Detail }) {
+  return (
+    <Section title={`Log (${d.log.length})`}>
+      <table className="log">
+        <tbody>
+          {d.log.map((l, i) => (
+            <tr key={i}>
+              <td className="muted nowrap">{new Date(l.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</td>
+              <td>
+                <strong>{l.who}</strong> {l.action} <span className="muted">({l.via})</span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Section>
+  );
+}

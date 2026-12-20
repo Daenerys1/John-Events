@@ -27,6 +27,14 @@ export interface Config {
   websiteUrl?: string;
   /** Extra roles that count as mods (besides Administrator / Manage Server / Manage Events). */
   modRoleIds: string[];
+  /** Settings website. Off unless all of these are set (plus WEBSITE_URL). */
+  web?: {
+    clientId: string;
+    clientSecret: string;
+    sessionSecret: string;
+    port: number;
+    host: string;
+  };
   timezone: string;
   databasePath: string;
 }
@@ -42,8 +50,25 @@ export function loadConfig(): Config {
     pastEventsChannelId: process.env.PAST_EVENTS_CHANNEL_ID?.trim() || undefined,
     managementChannelId: process.env.MANAGEMENT_CHANNEL_ID?.trim() || undefined,
     websiteUrl: process.env.WEBSITE_URL?.trim().replace(/\/+$/, '') || undefined,
+    web: webConfig(),
     modRoleIds: (process.env.MOD_ROLE_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     timezone: optional('TIMEZONE', 'America/Los_Angeles'),
     databasePath: optional('DATABASE_PATH', './data/events.sqlite'),
+  };
+}
+
+function webConfig(): Config['web'] {
+  const clientId = process.env.DISCORD_CLIENT_ID?.trim();
+  const clientSecret = process.env.DISCORD_CLIENT_SECRET?.trim();
+  const sessionSecret = process.env.SESSION_SECRET?.trim();
+  const url = process.env.WEBSITE_URL?.trim();
+  if (!clientId || !clientSecret || !sessionSecret || !url) return undefined;
+  if (sessionSecret.length < 32) throw new Error('SESSION_SECRET must be at least 32 characters (any long random string).');
+  return {
+    clientId,
+    clientSecret,
+    sessionSecret,
+    port: Number(process.env.PORT ?? 3000),
+    host: process.env.HOST?.trim() || '0.0.0.0',
   };
 }

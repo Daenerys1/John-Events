@@ -29,7 +29,8 @@ import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { parseWhen } from '../util/parseWhen.js';
 import { boardDate } from '../util/time.js';
-import { ACCENT, MENTIONS_PER_MESSAGE, eventLines, withMentions, type RenderCtx } from './render.js';
+import { ACCENT, eventLines, type RenderCtx } from './render.js';
+import { UserError, type Audience, type EventActions } from './actions.js';
 
 // ------------------------------------------------------------------ ids
 
@@ -126,36 +127,15 @@ export function isMod(member: GuildMember, modRoleIds: string[]): boolean {
 
 // ------------------------------------------------------------------ handler
 
-/** What the management panel needs from the bot. */
-export interface ManageHost {
-  afterChange(event: EventRow): Promise<void>;
-  /** DM promoted people, add new Going people to the forum post, redraw. */
-  handleResult(event: EventRow, res: RsvpResult, userId?: string): Promise<void>;
-  discordRecurs(event: EventRow): Promise<boolean>;
-  editDiscordEvent(event: EventRow, change: DiscordEdit): Promise<void>;
-  /** Redraw every event (after a display-name change). */
-  refreshAll(): Promise<void>;
-}
-
-export interface DiscordEdit {
-  name?: string;
-  description?: string;
-  location?: string;
-  startAt?: number;
-  endAt?: number | null;
-  cancel?: boolean;
-}
-
 type Interaction = ButtonInteraction<'cached'> | ModalSubmitInteraction<'cached'>;
 
+/** The #event-management buttons and pop-ups. The actual changes live in EventActions (shared with the website). */
 export class Management {
   constructor(
-    private readonly client: Client,
     private readonly config: Config,
-    private readonly store: EventStore,
     private readonly rsvp: RsvpService,
     private readonly ctx: RenderCtx,
-    private readonly host: ManageHost,
+    private readonly actions: EventActions,
   ) {}
 
   async handle(i: Interaction) {
@@ -171,8 +151,14 @@ export class Management {
       if (!mod) return this.say(i, 'Only mods can change display names.');
     }
 
-    if (i.isButton()) return this.onButton(i, parsed.action, event, mod);
-    if (i.isModalSubmit()) return this.onModal(i, parsed.action, event);
+    try {
+      if (i.isButton()) return await this.onButton(i, parsed.action, event, mod);
+      if (i.isModalSubmit()) return await this.onModal(i, parsed.action, event);
+    } catch (err) {
+      if (!(err instanceof UserError)) throw err;
+      if (i.deferred || i.replied) await i.editReply(err.message);
+      else await this.say(i, err.message);
+    }
   }
 
   // ---- buttons
@@ -182,15 +168,10 @@ export class Management {
       case 'edit':
         return i.showModal(this.editModal(e));
       case 'repeat':
-        if (await this.host.discordRecurs(e)) {
-          return this.say(i, 'This event repeats using Discord’s own repeat setting. Change it on the Discord event itself.');
-        }
         return i.showModal(this.repeatModal(e));
       case 'signups': {
-        const row = this.store.setSignupsOpen(e.id, !e.signupsOpen);
-        this.store.log(e.id, row.signupsOpen ? 'opened signups' : 'closed signups', 'discord', i.user.id);
-        await this.say(i, `Signups are now **${row.signupsOpen ? 'open' : 'closed'}** for ${b(e.title)}.`);
-        return this.host.afterChange(row);
+        const row = await this.actions.setSignups(e, !e.signupsOpen, i.user.id, 'discord');
+        return this.say(i, `Signups are now **${row.signupsOpen ? 'open' : 'closed'}** for ${b(e.title)}.`);
       }
       case 'cancel':
         return i.showModal(this.cancelModal(e));
@@ -339,10 +320,8 @@ export class Management {
         return this.submitEdit(i, e);
       case 'repeat-submit': {
         const v = i.fields.getStringSelectValues('repeat')[0] ?? 'none';
-        const row = this.store.setRepeat(e.id, v === 'none' ? null : v);
-        this.store.log(e.id, `repeat → ${v}`, 'discord', i.user.id);
-        await this.say(i, v === 'none' ? `${b(e.title)} doesn't repeat anymore.` : `${b(e.title)} now repeats **${v}**.`);
-        return this.host.afterChange(row);
+        await this.actions.setRepeat(e, v === 'none' ? null : v, i.user.id, 'discord');
+        return this.say(i, v === 'none' ? `${b(e.title)} doesn't repeat anymore.` : `${b(e.title)} now repeats **${v}**.`);
       }
       case 'cancel-submit':
         return this.submitCancel(i, e);
@@ -353,23 +332,20 @@ export class Management {
       case 'names-submit': {
         const user = i.fields.getSelectedUsers('user', true).first()!;
         const name = i.fields.getTextInputValue('name').trim();
-        this.rsvp.setNameOverride(user.id, name || null);
         await this.say(i, name ? `<@${user.id}> now shows as **${escapeMarkdown(name)}** in event lists.` : `<@${user.id}> shows under their own name again.`);
-        return this.host.refreshAll();
+        return this.actions.setName(user.id, name || null);
       }
     }
   }
 
   private async submitEdit(i: ModalSubmitInteraction<'cached'>, e: EventRow) {
-    const title = i.fields.getTextInputValue('title').trim();
     const whenText = i.fields.getTextInputValue('when');
-    const location = i.fields.getTextInputValue('where').trim();
     const capText = i.fields.getTextInputValue('cap').trim();
-    const description = i.fields.getTextInputValue('about').trim();
-
+    const description = i.fields.getTextInputValue('about');
     const startAt = parseWhen(whenText, this.ctx.timezone, e.startAt);
-    if (startAt == null) return this.say(i, `Couldn't read **${escapeMarkdown(whenText)}** as a date. Try like \`7/11 8pm\`. Nothing was changed.`);
-    if (startAt < Date.now()) return this.say(i, 'That time is in the past. Nothing was changed.');
+    if (startAt == null) {
+      return this.say(i, `Couldn't read **${escapeMarkdown(whenText)}** as a date. Try like \`7/11 8pm\`. Nothing was changed.`);
+    }
     let cap: number | null = null;
     if (capText && !/^no( limit)?$/i.test(capText)) {
       cap = Number(capText);
@@ -377,100 +353,49 @@ export class Management {
     } else if (!capText) {
       cap = parseCap(description);
     }
-    const endAt = e.endAt != null ? startAt + (e.endAt - e.startAt) : null;
-
-    const row = this.store.applyEdit(e, { title, description, location, startAt, endAt, cap });
-    this.store.log(e.id, 'edited the event', 'discord', i.user.id);
     await i.deferReply({ flags: MessageFlags.Ephemeral });
-
-    let warning = '';
-    try {
-      await this.host.editDiscordEvent(row, { name: title, description, location, startAt, endAt });
-    } catch (err) {
-      log.warn(`Couldn't update the Discord event for #${e.id}`, err);
-      warning = '\n⚠️ The Discord event itself couldn’t be updated (the bot needs Manage Events).';
-    }
-    const promoted = cap !== e.cap ? this.rsvp.promote(row) : [];
-    await this.host.handleResult(row, { outcome: 'already', promoted, changed: true });
-    await i.editReply(`Saved ${b(title)}.${warning}`);
+    const { row, warning } = await this.actions.edit(
+      e,
+      { title: i.fields.getTextInputValue('title'), description, location: i.fields.getTextInputValue('where'), startAt, cap },
+      i.user.id,
+      'discord',
+    );
+    await i.editReply(`Saved ${b(row.title)}.${warning ? `\n⚠️ ${warning}` : ''}`);
   }
 
   private async submitCancel(i: ModalSubmitInteraction<'cached'>, e: EventRow) {
-    const message = i.fields.getTextInputValue('message').trim();
     await i.deferReply({ flags: MessageFlags.Ephemeral });
-    const roster = this.rsvp.roster(e);
-    const ids = [...roster.going, ...roster.maybe, ...roster.waitlist].map((r) => r.userId);
-
-    const row = this.store.setStatus(e.id, 'cancelled');
-    this.store.log(e.id, `cancelled the event${message ? `: ${message}` : ''}`, 'discord', i.user.id);
-    await this.host.editDiscordEvent(row, { cancel: true }).catch((err) => log.warn(`Couldn't cancel Discord event #${e.id}`, err));
-
-    const head = [`❌ **${escapeMarkdown(e.title)}** has been cancelled.`, ...(message ? ['', message] : [])].join('\n');
-    const where = await this.post(row, head, ids);
-    await this.host.afterChange(row);
-    await i.editReply(`Cancelled ${b(e.title)}. ${where ? `Posted in ${where}, tagging ${ids.length} people.` : ''}`);
+    const report = await this.actions.cancel(e, i.fields.getTextInputValue('message').trim(), i.user.id, 'discord');
+    await i.editReply(`Cancelled ${b(e.title)}.${report ? ` Posted in ${report.where}, tagging ${report.tagged} people.` : ''}`);
   }
 
   private async submitAnnounce(i: ModalSubmitInteraction<'cached'>, e: EventRow) {
-    const message = i.fields.getTextInputValue('message').trim();
-    const who = i.fields.getStringSelectValues('who')[0] ?? 'going';
     await i.deferReply({ flags: MessageFlags.Ephemeral });
-    const roster = this.rsvp.roster(e);
-    const rows: RsvpRow[] = who === 'going+maybe' ? [...roster.going, ...roster.maybe] : roster.going;
-    const ids = rows.map((r) => r.userId);
-    const head = `📣 **${escapeMarkdown(e.title)}** — from <@${i.user.id}>\n${message}`;
-    const where = await this.post(e, head, ids);
-    this.store.log(e.id, `announced to ${who}`, 'discord', i.user.id);
-    await i.editReply(where ? `Posted in ${where}, tagging ${ids.length} people.` : 'There was nowhere to post it (no forum post or reminders channel).');
+    const who = (i.fields.getStringSelectValues('who')[0] ?? 'going') as Audience;
+    const report = await this.actions.message(
+      e,
+      { text: i.fields.getTextInputValue('message'), who, how: 'forum' },
+      i.user.id,
+      'discord',
+    );
+    await i.editReply(`Posted in ${report.where}, tagging ${report.tagged} people.`);
   }
 
   private async submitPeople(i: ModalSubmitInteraction<'cached'>, e: EventRow) {
     await i.deferReply({ flags: MessageFlags.Ephemeral });
-    const add = i.fields.getSelectedMembers('add') ?? null;
+    const add = i.fields.getSelectedUsers('add') ?? null;
     const remove = i.fields.getSelectedUsers('remove') ?? null;
     const lines: string[] = [];
-
-    for (const [id, member] of add ?? []) {
-      if (!member || ('user' in member && member.user.bot)) continue;
-      const fresh = this.rsvp.getEvent(e.id) ?? e;
-      const name = 'displayName' in member ? member.displayName : id;
-      const res = this.rsvp.join(fresh, { userId: id, displayName: name, source: 'admin', bypassClosed: true });
-      lines.push(`<@${id}>: ${res.outcome === 'already' ? 'already going' : res.outcome}`);
-      await this.host.handleResult(fresh, res, id);
+    for (const [id, user] of add ?? []) {
+      if (user.bot) continue;
+      const outcome = await this.actions.addPerson(this.rsvp.getEvent(e.id) ?? e, id, i.user.id, 'discord');
+      lines.push(`<@${id}>: ${outcome === 'already' ? 'already going' : outcome}`);
     }
     for (const [id] of remove ?? []) {
-      const fresh = this.rsvp.getEvent(e.id) ?? e;
-      const res = this.rsvp.leave(fresh, { userId: id, source: 'admin' });
-      lines.push(`<@${id}>: ${res.outcome === 'left' ? 'removed' : 'wasn’t on the list'}`);
-      await this.host.handleResult(fresh, res);
+      const outcome = await this.actions.removePerson(this.rsvp.getEvent(e.id) ?? e, id, i.user.id, 'discord');
+      lines.push(`<@${id}>: ${outcome === 'left' ? 'removed' : 'wasn’t on the list'}`);
     }
     await i.editReply({ content: lines.length ? lines.join('\n') : 'Nobody picked, nothing changed.', allowedMentions: { parse: [] } });
-  }
-
-  /**
-   * Posts in the event's forum post, or in #event-reminders if there isn't one, pinging only these user IDs.
-   * Returns where it went, as a channel mention.
-   */
-  private async post(e: EventRow, head: string, ids: string[]): Promise<string | null> {
-    const targetId = e.forumThreadId ?? this.config.remindersChannelId;
-    if (!targetId) return null;
-    try {
-      const ch = await this.client.channels.fetch(targetId);
-      if (!ch || !ch.isSendable()) return null;
-      const send = (content: string, users: string[] = []) =>
-        (ch as SendableChannels).send({ content, allowedMentions: { parse: [], users } });
-      // Long text goes on its own so header + mentions never pass Discord's 2000 characters.
-      const long = head.length > 250;
-      if (long) await send(head.slice(0, 2000));
-      const messages = withMentions(long ? '' : head, ids).map((m) => m.trim()).filter(Boolean);
-      for (let n = 0; n < messages.length; n++) {
-        await send(messages[n], ids.slice(n * MENTIONS_PER_MESSAGE, (n + 1) * MENTIONS_PER_MESSAGE));
-      }
-      return `<#${targetId}>`;
-    } catch (err) {
-      log.error(`Couldn't post for event #${e.id}`, err);
-      return null;
-    }
   }
 
   private say(i: Interaction, content: string) {

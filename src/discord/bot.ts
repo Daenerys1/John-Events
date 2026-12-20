@@ -1,5 +1,6 @@
 import {
   Client,
+  escapeMarkdown,
   Events,
   GatewayIntentBits,
   GuildScheduledEventEntityType,
@@ -7,7 +8,10 @@ import {
   MessageFlags,
   Partials,
   type ButtonInteraction,
+  type StringSelectMenuInteraction,
+  type MessageCreateOptions,
   type Guild,
+  type GuildMember,
   type GuildScheduledEvent,
   type PartialGuildScheduledEvent,
   type TextChannel,
@@ -23,9 +27,11 @@ import { PagedChannel } from './board.js';
 import { Forum } from './forum.js';
 import { startupChecks } from './checks.js';
 import { Timers } from './timers.js';
-import { Management, managementPages, type DiscordEdit } from './manage.js';
+import { Management, isMod, managementPages } from './manage.js';
+import type { Directory, Member } from '../web/server.js';
+import { EventActions, type DiscordEdit } from './actions.js';
 import { repeatFromDiscord } from '../events/recurrence.js';
-import { boardPages, newEventsMessage, parseCustomId, signupCard, type RenderCtx } from './render.js';
+import { boardPages, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
 import { buttonReply, interestedDm, promotedDm } from './text.js';
 
 type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
@@ -39,6 +45,7 @@ export class EventBot {
   private readonly forum: Forum;
   private readonly timers: Timers;
   private readonly manage: Management;
+  readonly actions: EventActions;
   private readonly panel: PagedChannel | null;
 
   constructor(
@@ -62,7 +69,7 @@ export class EventBot {
       discordRecurs: (e) => this.discordRecurs(e),
       moveDiscordEvent: (e, startAt, endAt) => this.editDiscordEvent(e, { startAt, endAt }),
     });
-    this.manage = new Management(this.client, config, this.store, this.rsvp, this.ctx, {
+    this.actions = new EventActions(config, this.store, this.rsvp, {
       afterChange: (e) => this.afterChange(e),
       handleResult: (e, res, userId) => this.handleResult(e, res, userId),
       discordRecurs: (e) => this.discordRecurs(e),
@@ -70,13 +77,59 @@ export class EventBot {
       refreshAll: async () => {
         for (const e of this.store.upcoming()) await this.afterChange(e);
       },
+      send: async (channelId, payload) => {
+        const ch = await this.client.channels.fetch(channelId);
+        if (!ch?.isSendable()) throw new Error(`Can't send to ${channelId}`);
+        await ch.send(payload);
+      },
+      dm: (userId, payload) => this.dm(userId, payload),
+      displayName: async (userId) => {
+        const user = await this.client.users.fetch(userId);
+        return this.displayName(user);
+      },
     });
+    this.manage = new Management(config, this.rsvp, this.ctx, this.actions);
     this.panel = config.managementChannelId
       ? new PagedChannel(this.client, db, config.managementChannelId, () =>
           managementPages(this.ctx, this.store.upcoming(), config.websiteUrl),
         )
       : null;
     this.wire();
+  }
+
+  /** Live server lookups for the website. */
+  readonly directory: Directory = {
+    member: async (userId) => {
+      const g = await this.guild();
+      const m = await g.members.fetch(userId).catch(() => null);
+      return m ? this.toMember(m) : null;
+    },
+    search: async (query) => {
+      const g = await this.guild();
+      const found = await g.members.search({ query, limit: 10 });
+      return found.filter((m) => !m.user.bot).map((m) => this.toMember(m));
+    },
+    name: async (userId) => {
+      try {
+        return await this.displayName(await this.client.users.fetch(userId));
+      } catch {
+        return 'someone';
+      }
+    },
+    discordRecurs: (e) => this.discordRecurs(e),
+  };
+
+  private toMember(m: GuildMember): Member {
+    return {
+      id: m.id,
+      name: m.displayName,
+      avatarUrl: m.displayAvatarURL({ size: 64 }),
+      isMod: isMod(m, this.config.modRoleIds),
+    };
+  }
+
+  get services() {
+    return { store: this.store, rsvp: this.rsvp };
   }
 
   async start() {
@@ -119,6 +172,10 @@ export class EventBot {
         if ((i.isButton() || i.isModalSubmit()) && i.customId.startsWith('mgmt:')) {
           if (!i.inCachedGuild()) return;
           await this.manage.handle(i);
+          return;
+        }
+        if (i.isStringSelectMenu() && parseRoleSelectId(i.customId) != null) {
+          await this.onRoleSelect(i);
           return;
         }
         if (i.isButton()) await this.onButton(i);
@@ -202,7 +259,7 @@ export class EventBot {
     if (!this.ours(e.guildId) || user.bot) return;
     const event = this.rsvp.getEventByDiscordId(e.id);
     if (!event) return;
-    await this.handleResult(event, this.rsvp.leave(event, { userId: user.id, source: 'interested' }));
+    await this.handleResult(event, this.rsvp.leave(event, { userId: user.id, source: 'interested' }), user.id);
   }
 
   // ---------------------------------------------------------------- buttons
@@ -237,6 +294,36 @@ export class EventBot {
     await this.handleResult(event, res, i.user.id);
   }
 
+  /** Role picker on the signup card: toggles the role; a role that counts toward Going signs you up too. */
+  private async onRoleSelect(i: StringSelectMenuInteraction) {
+    const event = this.rsvp.getEvent(parseRoleSelectId(i.customId)!);
+    const roleId = Number(i.values[0]);
+    const role = this.rsvp.roles.get(roleId);
+    if (!event || !role || role.eventId !== event.id || !event.rolesEnabled) {
+      await i.reply({ content: 'That role isn’t available anymore.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const result = this.rsvp.roles.toggle(roleId, i.user.id);
+    const name = `**${escapeMarkdown(role.name)}**`;
+    if (result === 'full') {
+      await i.reply({ content: `${name} is full.`, flags: MessageFlags.Ephemeral });
+      return;
+    }
+    this.store.log(event.id, `${result === 'taken' ? 'took' : 'dropped'} the role ${role.name}`, 'discord', i.user.id);
+    let extra = '';
+    if (result === 'taken' && role.countsTowardGoing) {
+      const displayName = i.inCachedGuild() ? i.member.displayName : (i.user.globalName ?? i.user.username);
+      const res = this.rsvp.join(event, { userId: i.user.id, displayName, source: 'button' });
+      if (res.outcome === 'going' || res.outcome === 'waitlist') extra = ` ${buttonReply(res.outcome, event.title)}`;
+      await this.handleResult(event, res, i.user.id);
+    }
+    await i.reply({
+      content: `${result === 'taken' ? `You took ${name}.` : `You dropped ${name}.`}${extra}`,
+      flags: MessageFlags.Ephemeral,
+    });
+    await this.afterChange(this.rsvp.getEvent(event.id) ?? event);
+  }
+
   // ---------------------------------------------------------------- shared
 
   private async handleResult(event: EventRow, res: RsvpResult, userId?: string) {
@@ -245,11 +332,37 @@ export class EventBot {
     if (res.outcome === 'going' && userId) toAdd.push(userId);
     this.forum.addGoing(fresh, toAdd);
     await this.notifyPromoted(fresh, res.promoted);
+    await this.notifyHost(fresh, res, userId);
     if (res.changed) await this.afterChange(fresh);
   }
 
   private async notifyPromoted(event: EventRow, promoted: RsvpRow[]) {
     for (const p of promoted) await this.dm(p.userId, promotedDm(event.title));
+  }
+
+  /** "Tell me who joins and leaves": DMs the host about RSVP changes made by other people. */
+  private async notifyHost(event: EventRow, res: RsvpResult, userId?: string) {
+    if (!event.notifyHost) return;
+    const nameOf = async (id: string) => {
+      const row = this.rsvp.roster(event).going.find((r) => r.userId === id);
+      if (row) return this.rsvp.nameFor(row);
+      return this.displayName(await this.client.users.fetch(id));
+    };
+    const what: Partial<Record<RsvpResult['outcome'], string>> = {
+      going: 'is Going to',
+      maybe: 'is a Maybe for',
+      waitlist: 'joined the waitlist for',
+      left: 'left',
+    };
+    const lines: string[] = [];
+    if (userId && userId !== event.hostId && what[res.outcome]) {
+      lines.push(`👋 **${escapeMarkdown(await nameOf(userId))}** ${what[res.outcome]} **${escapeMarkdown(event.title)}**.`);
+    }
+    for (const p of res.promoted) {
+      if (p.userId === event.hostId) continue;
+      lines.push(`⬆️ **${escapeMarkdown(this.rsvp.nameFor(p))}** moved up from the waitlist for **${escapeMarkdown(event.title)}**.`);
+    }
+    if (lines.length) await this.dm(event.hostId, lines.join('\n'));
   }
 
   /** Opens the #event-forum post if there isn't one yet. Never blocks the rest on a failure. */
@@ -296,13 +409,16 @@ export class EventBot {
     return ch as TextChannel;
   }
 
-  private async dm(userId: string, content: string) {
+  private async dm(userId: string, message: string | MessageCreateOptions): Promise<boolean> {
     try {
       const user = await this.client.users.fetch(userId);
-      await user.send({ content, allowedMentions: { parse: [] } });
+      const payload = typeof message === 'string' ? { content: message } : message;
+      await user.send({ ...payload, allowedMentions: { parse: [] } });
+      return true;
     } catch (e) {
       // Usually the person has DMs from server members turned off.
       log.warn(`Couldn't DM ${userId}`, e);
+      return false;
     }
   }
 

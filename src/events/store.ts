@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, desc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { eventLog, events, type EventRow, type EventStatus } from '../db/schema.js';
 import { parseCap } from './cap.js';
@@ -111,7 +111,11 @@ export class EventStore {
     return this.db.update(events).set({ signupsOpen: open }).where(eq(events.id, id)).returning().get();
   }
 
-  setRepeat(id: number, repeat: string | null): EventRow {
+  setFlag(id: number, key: 'notifyHost' | 'rolesEnabled' | 'potluckEnabled', value: boolean): EventRow {
+    return this.db.update(events).set({ [key]: value }).where(eq(events.id, id)).returning().get();
+  }
+
+    setRepeat(id: number, repeat: string | null): EventRow {
     return this.db.update(events).set({ repeat }).where(eq(events.id, id)).returning().get();
   }
 
@@ -145,6 +149,21 @@ export class EventStore {
       .where(eq(events.id, id))
       .returning()
       .get();
+  }
+
+  logFor(eventId: number, limit = 200) {
+    return this.db.select().from(eventLog).where(eq(eventLog.eventId, eventId)).orderBy(desc(eventLog.at), desc(eventLog.id)).limit(limit).all();
+  }
+
+  /** Finished or cancelled events, newest first (for "past" on the website). */
+  recent(limit = 100): EventRow[] {
+    return this.db
+      .select()
+      .from(events)
+      .where(inArray(events.status, ['finished', 'cancelled']))
+      .orderBy(desc(events.startAt))
+      .limit(limit)
+      .all();
   }
 
   log(eventId: number, action: string, via: string, actorId: string | null = null) {

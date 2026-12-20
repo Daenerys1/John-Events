@@ -5,6 +5,7 @@ import { openDb } from '../src/db/client.js';
 import { EventStore } from '../src/events/store.js';
 import { RsvpService } from '../src/rsvp/service.js';
 import { Management, isMod, managementPages, mgmtId, parseMgmtId } from '../src/discord/manage.js';
+import { EventActions } from '../src/discord/actions.js';
 import type { Config } from '../src/config.js';
 
 const tz = 'America/Los_Angeles';
@@ -71,6 +72,8 @@ describe('Management actions', () => {
         },
         reply: async (m: { content: string }) => replies.push(m.content),
         deferReply: async () => {},
+        deferred: false,
+        replied: false,
         editReply: async (m: string | { content: string }) => replies.push(typeof m === 'string' ? m : m.content),
       } as never,
     };
@@ -82,13 +85,19 @@ describe('Management actions', () => {
       discordRecurs: vi.fn(async () => false),
       editDiscordEvent: vi.fn(async () => {}),
       refreshAll: vi.fn(async () => {}),
+      send: vi.fn(async () => {}),
+      dm: vi.fn(async () => true),
+      displayName: vi.fn(async (id: string) => id.toUpperCase()),
     };
   }
+  const cfg = { modRoleIds: [] } as unknown as Config;
+  const make = (store: EventStore, rsvp: RsvpService, ctx: any, h = host()) =>
+    new Management(cfg, rsvp, ctx, new EventActions(cfg, store, rsvp, h));
 
   it('blocks people who are not the host or a mod', async () => {
     const { store, rsvp, ctx, mk } = setup();
     const e = mk();
-    const m = new Management({} as never, { modRoleIds: [] } as unknown as Config, store, rsvp, ctx, host());
+    const m = make(store, rsvp, ctx);
     const f = fakeModal(mgmtId('edit-submit', e.id), 'rando', {});
     await m.handle(f.i);
     expect(f.replies[0]).toMatch(/Only the host or a mod/);
@@ -101,7 +110,7 @@ describe('Management actions', () => {
     for (const u of ['host', 'a', 'b']) rsvp.join(e, { userId: u, displayName: u, source: 'button' });
     expect(rsvp.roster(e).waitlist.map((r) => r.userId)).toEqual(['b']);
     const h = host();
-    const m = new Management({} as never, { modRoleIds: [] } as unknown as Config, store, rsvp, ctx, h);
+    const m = make(store, rsvp, ctx, h);
     const year = DateTime.now().setZone(tz).year + 1;
     const f = fakeModal(mgmtId('edit-submit', e.id), 'host', {
       title: 'New title', when: `7/11/${year} 8pm`, where: 'There', cap: '5', about: 'Bring snacks',
@@ -121,7 +130,7 @@ describe('Management actions', () => {
   it('edit: rejects a bad date and changes nothing', async () => {
     const { store, rsvp, ctx, mk } = setup();
     const e = mk();
-    const m = new Management({} as never, { modRoleIds: [] } as unknown as Config, store, rsvp, ctx, host());
+    const m = make(store, rsvp, ctx);
     const f = fakeModal(mgmtId('edit-submit', e.id), 'host', { title: 'X', when: 'whenever', cap: '' });
     await m.handle(f.i);
     expect(f.replies[0]).toMatch(/Couldn't read/);
@@ -131,7 +140,7 @@ describe('Management actions', () => {
   it('repeat and names (mods only)', async () => {
     const { store, rsvp, ctx, mk } = setup();
     const e = mk();
-    const m = new Management({} as never, { modRoleIds: [] } as unknown as Config, store, rsvp, ctx, host());
+    const m = make(store, rsvp, ctx);
     await m.handle(fakeModal(mgmtId('repeat-submit', e.id), 'host', { repeat: 'biweekly' }).i);
     expect(rsvp.getEvent(e.id)!.repeat).toBe('biweekly');
     const notMod = fakeModal(mgmtId('names-submit', e.id), 'host', {});

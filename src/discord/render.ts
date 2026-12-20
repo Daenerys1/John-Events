@@ -5,6 +5,7 @@ import {
   ContainerBuilder,
   SeparatorBuilder,
   SeparatorSpacingSize,
+  StringSelectMenuBuilder,
   TextDisplayBuilder,
   escapeMarkdown,
 } from 'discord.js';
@@ -153,11 +154,44 @@ export function signupCard(ctx: RenderCtx, event: EventRow): ContainerBuilder {
     body.push('', `**Waitlist — ${roster.waitlist.length}**`, names(ctx, event, roster.waitlist));
   }
 
-  return new ContainerBuilder()
+  const card = new ContainerBuilder()
     .setAccentColor(ACCENT)
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(head.join('\n').slice(0, 1900)))
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(body.join('\n').slice(0, 1900)))
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(body.join('\n').slice(0, 1500)))
     .addActionRowComponents(rsvpButtons(event.id, false));
+
+  const roles = event.rolesEnabled ? ctx.rsvp.roles.list(event.id) : [];
+  if (roles.length) {
+    const nameOf = (id: string) => {
+      const row = [...roster.going, ...roster.maybe, ...roster.waitlist].find((r) => r.userId === id);
+      return escapeMarkdown(row ? ctx.rsvp.nameFor(row) : 'someone');
+    };
+    const lines = roles.map(
+      (r) => `• **${escapeMarkdown(r.name)}** (${r.userIds.length}${r.cap != null ? `/${r.cap}` : ''})${r.userIds.length ? `: ${r.userIds.map(nameOf).join(', ')}` : ''}`,
+    );
+    card.addTextDisplayComponents(new TextDisplayBuilder().setContent(['**Roles**', ...lines].join('\n').slice(0, 500)));
+    card.addActionRowComponents(
+      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(roleSelectId(event.id))
+          .setPlaceholder('Take or drop a role')
+          .addOptions(
+            roles.slice(0, 25).map((r) => ({
+              label: r.name.slice(0, 100),
+              value: String(r.id),
+              description: `${r.userIds.length}${r.cap != null ? `/${r.cap}` : ''} taken${r.countsTowardGoing ? '' : ' · separate from Going'}`,
+            })),
+          ),
+      ),
+    );
+  }
+  return card;
+}
+
+export const roleSelectId = (eventId: number) => `rsvprole:${eventId}`;
+export function parseRoleSelectId(id: string): number | null {
+  const m = /^rsvprole:(\d+)$/.exec(id);
+  return m ? Number(m[1]) : null;
 }
 
 /** Forum post title, e.g. "Board game night — 1/15 6pm" or "[Full] Board game night — 1/15 6pm". Max 100 chars. */
