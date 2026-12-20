@@ -226,6 +226,17 @@ describe('API', () => {
     expect(r.json().report).toMatchObject({ tagged: 0 });
   });
 
+  it('calendar: any member sees every event; manage link only for host/mod', async () => {
+    const month = new Date(ctx.e.startAt).toLocaleString('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit' }).slice(0, 7);
+    const get = (uid: string) => ctx.app.inject({ url: `/api/calendar?month=${month}`, headers: as(uid) }).then((r) => r.json());
+    const rando = await get(RANDO);
+    expect(rando.events).toHaveLength(1);
+    expect(rando.events[0]).toMatchObject({ title: 'Board games', canManage: false, going: 1, mine: null, hostName: 'Host' });
+    expect((await get(HOST)).events[0]).toMatchObject({ canManage: true, mine: 'going' });
+    expect((await ctx.app.inject({ url: '/api/calendar?month=nope', headers: as(RANDO) })).statusCode).toBe(400);
+    expect((await ctx.app.inject({ url: '/api/calendar' })).statusCode).toBe(401);
+  });
+
   it('cancel', async () => {
     const r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/cancel`, headers: as(HOST), payload: { message: 'rain' } });
     expect(r.json().event.status).toBe('cancelled');

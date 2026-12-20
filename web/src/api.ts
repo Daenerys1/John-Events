@@ -18,6 +18,34 @@ export interface EventSummary {
   cap: number | null;
 }
 
+export interface CalendarEvent {
+  id: number;
+  key: string;
+  title: string;
+  description: string;
+  location: string;
+  startAt: number;
+  endAt: number | null;
+  projected: boolean;
+  status: string;
+  repeat: string | null;
+  hostName: string | null;
+  going: number | null;
+  maybe: number | null;
+  cap: number | null;
+  mine: 'going' | 'maybe' | 'waitlist' | null;
+  canManage: boolean;
+  discordUrl: string;
+  forumUrl: string | null;
+  potluckUrl: string | null;
+}
+
+export interface CalendarMonth {
+  month: string;
+  timezone: string;
+  events: CalendarEvent[];
+}
+
 export interface Person {
   userId: string;
   name: string;
@@ -95,6 +123,7 @@ export const api = {
   me: () => call<Me>('GET', '/api/me'),
   logout: () => call('POST', '/auth/logout'),
   events: (past = false) => call<EventSummary[]>('GET', `/api/events${past ? '?past=1' : ''}`),
+  calendar: (month?: string) => call<CalendarMonth>('GET', `/api/calendar${month ? `?month=${month}` : ''}`),
   event: (id: number) => call<Detail>('GET', `/api/events/${id}`),
   edit: (id: number, body: { title: string; description: string; location: string; when: string; cap: number | null; repeat: string | null }) =>
     call<Detail>('PATCH', `/api/events/${id}`, body),

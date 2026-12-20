@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
 import type { Config } from '../config.js';
 import type { EventRow } from '../db/schema.js';
+import { monthRange, occurrencesIn } from '../events/calendar.js';
 import type { EventStore } from '../events/store.js';
 import type { RsvpService } from '../rsvp/service.js';
 import { LIMITS, UserError, type Attachment, type Audience, type Delivery, type EventActions } from '../discord/actions.js';
@@ -276,6 +277,58 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     if (!me) return;
     const list = req.query.past ? store.recent(100) : store.upcoming();
     return list.filter((e) => me.isMod || e.hostId === me.id).map(summary);
+  });
+
+  // Calendar: every signed-in member sees every event (they're public in Discord anyway).
+  app.get('/api/calendar', async (req: FastifyRequest<{ Querystring: { month?: string } }>, reply) => {
+    const me = requireMember(req, reply);
+    if (!me) return;
+    const month = req.query.month ?? DateTime.now().setZone(tz).toFormat('yyyy-MM');
+    const range = monthRange(month, tz);
+    if (!range) throw new UserError('Month should look like 2026-12.');
+    const occurrences = occurrencesIn(store.forCalendar(range.from, range.to), range.from, range.to, tz);
+    const rosters = new Map<number, ReturnType<typeof rsvp.roster>>();
+    const rosterOf = (e: EventRow) => {
+      if (!rosters.has(e.id)) rosters.set(e.id, rsvp.roster(e));
+      return rosters.get(e.id)!;
+    };
+    return {
+      month,
+      timezone: tz,
+      events: occurrences.map(({ event: e, startAt, endAt, projected }) => {
+        const r = rosterOf(e);
+        const mine = r.going.some((x) => x.userId === me.id)
+          ? 'going'
+          : r.maybe.some((x) => x.userId === me.id)
+            ? 'maybe'
+            : r.waitlist.some((x) => x.userId === me.id)
+              ? 'waitlist'
+              : null;
+        const host = r.going.find((x) => x.userId === e.hostId);
+        return {
+          id: e.id,
+          key: `${e.id}-${startAt}`,
+          title: e.title,
+          description: e.description,
+          location: e.location,
+          startAt,
+          endAt,
+          projected,
+          status: projected ? 'scheduled' : e.status,
+          repeat: e.repeat,
+          hostName: host ? rsvp.nameFor(host) : null,
+          // Counts and your status only mean something for the date people are signing up for.
+          going: projected ? null : r.going.length,
+          maybe: projected ? null : r.maybe.length,
+          cap: e.cap,
+          mine: projected ? null : mine,
+          canManage: me.isMod || me.id === e.hostId,
+          discordUrl: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
+          forumUrl: e.forumThreadId ? `https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : null,
+          potluckUrl: e.potluckEnabled ? e.potluckSheetUrl : null,
+        };
+      }),
+    };
   });
 
   app.get('/api/events/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {

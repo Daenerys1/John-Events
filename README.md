@@ -34,7 +34,8 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
 
 ## Settings website (optional)
 
-The bot also serves a small site where hosts (and mods) log in with Discord and change their events:
+The bot also serves a small site: a month calendar of every event for anyone in the server, and for hosts (and mods)
+the settings for their events:
 details, cap, repeat, signups open/closed, roles, roster, messages, polls, and a log.
 
 1. In the Developer Portal → your app → **OAuth2**: copy the **Client ID** and **Client Secret**, and under
@@ -107,6 +108,8 @@ One-time setup, about 10 minutes:
   a role picker. Try a Message (forum or DM) and a Poll (posts a native Discord poll in the forum post).
 - Potluck: after the Google setup, flip **Potluck sheet** on for an event on the website. A pinned sheet link shows up
   in its forum post. Make the event start within a day to get the "bring something" reminder.
+- Calendar: open `/calendar` on the website (any server member can sign in and see it). Repeating events show their
+  future dates dashed; click an event for links (and Settings if it's yours).
 - Recurring: create the event with Discord's repeat option, or press Repeat in #event-management. After each occurrence (archived as above) everyone but the
   host is cleared and the board shows the next date.
 
