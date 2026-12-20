@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ApiError, api, type EventSummary, type Me } from './api';
+import { Calendar } from './Calendar';
 import { EventPage } from './EventPage';
 
-/** Tiny router: "/", "/events", "/events/:id". */
+/** Tiny router: "/", "/events", "/events/:id", "/calendar". */
 function usePath(): [string, (to: string) => void] {
   const [path, setPath] = useState(location.pathname);
   useEffect(() => {
@@ -33,6 +34,19 @@ export function App() {
   if (me === null) return <SignIn />;
 
   const eventId = /^\/events\/(\d+)/.exec(path)?.[1];
+  const onCalendar = path.startsWith('/calendar');
+  const link = (to: string, label: string, active: boolean) => (
+    <a
+      href={to}
+      className={active ? 'active' : ''}
+      onClick={(e) => {
+        e.preventDefault();
+        go(to);
+      }}
+    >
+      {label}
+    </a>
+  );
   return (
     <>
       <header className="topbar">
@@ -46,6 +60,10 @@ export function App() {
         >
           🗓️ Events
         </a>
+        <nav className="nav">
+          {link('/calendar', 'Calendar', onCalendar)}
+          {link('/events', me.isMod ? 'All events' : 'My events', !onCalendar)}
+        </nav>
         <div className="who">
           {me.avatarUrl && <img src={me.avatarUrl} alt="" />}
           <span>{me.name}</span>
@@ -62,7 +80,7 @@ export function App() {
         </div>
       </header>
       <main className="page">
-        {eventId ? <EventPage id={Number(eventId)} go={go} /> : <EventList me={me} go={go} />}
+        {eventId ? <EventPage id={Number(eventId)} go={go} /> : onCalendar ? <Calendar go={go} /> : <EventList me={me} go={go} />}
       </main>
     </>
   );
@@ -74,7 +92,7 @@ function SignIn() {
     <div className="page center">
       <div className="card signin">
         <h1>🗓️ Events</h1>
-        <p className="muted">Manage the events you host. Mods can manage all of them.</p>
+        <p className="muted">See what’s coming up and manage the events you host. Mods can manage all of them.</p>
         {reason === 'not-a-member' && <p className="error">You need to be in the server to sign in.</p>}
         {reason === 'failed' && <p className="error">Sign in didn’t work. Try again.</p>}
         <a className="button primary big" href="/auth/login">
@@ -115,7 +133,16 @@ function EventList({ me, go }: { me: Me; go: (to: string) => void }) {
       {!events && !error && <p className="muted">Loading…</p>}
       {events?.length === 0 && (
         <div className="card muted">
-          {me.isMod ? 'No events here.' : 'You’re not hosting anything yet. Make an event from the Events tab in Discord and it shows up here.'}
+          {me.isMod ? 'No events here.' : 'You’re not hosting anything yet. Make an event from the Events tab in Discord and it shows up here.'}{' '}
+          <a
+            href="/calendar"
+            onClick={(ev) => {
+              ev.preventDefault();
+              go('/calendar');
+            }}
+          >
+            See everything on the calendar →
+          </a>
         </div>
       )}
       <div className="list">

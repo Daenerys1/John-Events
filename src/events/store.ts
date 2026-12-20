@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, or } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { eventLog, events, type EventRow, type EventStatus } from '../db/schema.js';
 import { parseCap } from './cap.js';
@@ -44,6 +44,21 @@ export class EventStore {
       .select()
       .from(events)
       .where(inArray(events.status, ['scheduled', 'active']))
+      .orderBy(asc(events.startAt))
+      .all();
+  }
+
+  /** For the calendar: events starting in [from, to), plus open repeating events that started before (their future dates). */
+  forCalendar(from: number, to: number): EventRow[] {
+    return this.db
+      .select()
+      .from(events)
+      .where(
+        or(
+          and(gte(events.startAt, from), lt(events.startAt, to)),
+          and(lt(events.startAt, to), isNotNull(events.repeat), inArray(events.status, ['scheduled', 'active'])),
+        ),
+      )
       .orderBy(asc(events.startAt))
       .all();
   }

@@ -85,7 +85,7 @@ Discord OAuth login scoped to the one server, a My events list (admins see every
   (service accounts have no Drive quota), linked and pinned in the event's forum thread. Honor system. v1 sends one
   general "bring something" reminder to everyone Going.
 
-Later (not v1): month calendar (first add-on), multi server, picture upload / AI banners, avatars, potluck per-person
+Later (not v1): multi server, picture upload / AI banners, avatars, potluck per-person
 tracking and nudges, replies view, forum chat mirror.
 
 ## Stack
@@ -141,7 +141,11 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
    the forum post, linked on the Details card and website. Off = unpinned, sheet kept; on again reuses it.
    One "bring something" reminder 24h before (or right away if turned on later), tagging Going (timers `remind-potluck`).
    Recurring rollover empties the sheet rows. The OAuth app must be **published** or Google expires the token in 7 days.
-8. Then: the calendar.
+8. ✅ Calendar (`/calendar` on the website, `GET /api/calendar?month=YYYY-MM`, `src/events/calendar.ts`): month grid for
+   every signed-in member (not just hosts), Sunday first, server timezone. Shows each event's own date, finished and
+   cancelled ones (dimmed / struck), plus future dates of repeating events (dashed, no counts; same wall-clock time as
+   the rollover). Your Going is highlighted. Click → details with Open in Discord, Forum post, Potluck sheet, and
+   Settings for host/mods. Signing up stays in Discord. Phones get a day-by-day list instead of the grid.
 
 ## Code map
 
@@ -150,6 +154,7 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
   `npm run db:generate -- --name <change>`.
 - `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows. `src/events/roles.ts` sign-up roles.
 - `src/google/sheets.ts` potluck sheets; `scripts/google-auth.ts` one-time Google sign-in.
+- `src/events/calendar.ts` month occurrences (incl. future repeats).
 - `src/web/` website API + session; `web/` React app (`npm run dev:web`, `npm run build:web`).
 - `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
   `text.ts` user-facing wording, `actions.ts` shared event changes (panel + website), `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `checks.ts` startup checklist.
