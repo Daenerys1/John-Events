@@ -1,0 +1,300 @@
+import { escapeMarkdown, type MessageCreateOptions } from 'discord.js';
+import type { Config } from '../config.js';
+import type { EventRow, RsvpRow } from '../db/schema.js';
+import type { EventStore } from '../events/store.js';
+import type { RsvpResult, RsvpService } from '../rsvp/service.js';
+import { log } from '../util/log.js';
+import { MENTIONS_PER_MESSAGE, withMentions } from './render.js';
+
+/** A problem the person can fix (shown to them as is). */
+export class UserError extends Error {}
+
+export type Via = 'discord' | 'web';
+export type Audience = 'going' | 'going+maybe';
+export type Delivery = 'forum' | 'dm';
+
+export interface DiscordEdit {
+  name?: string;
+  description?: string;
+  location?: string;
+  startAt?: number;
+  endAt?: number | null;
+  cancel?: boolean;
+}
+
+/** What the actions need from the running bot. */
+export interface Bridge {
+  afterChange(event: EventRow): Promise<void>;
+  /** DM promoted people, add new Going people to the forum post, notify the host, redraw. */
+  handleResult(event: EventRow, res: RsvpResult, userId?: string): Promise<void>;
+  discordRecurs(event: EventRow): Promise<boolean>;
+  editDiscordEvent(event: EventRow, change: DiscordEdit): Promise<void>;
+  refreshAll(): Promise<void>;
+  /** Send to a channel or thread. Throws if it can't. */
+  send(channelId: string, payload: MessageCreateOptions): Promise<void>;
+  /** DM someone. Resolves false if their DMs are closed. */
+  dm(userId: string, payload: MessageCreateOptions): Promise<boolean>;
+  displayName(userId: string): Promise<string>;
+}
+
+export interface EditInput {
+  title: string;
+  description: string;
+  location: string;
+  startAt: number;
+  cap: number | null;
+}
+
+export interface Attachment {
+  name: string;
+  data: Buffer;
+}
+
+export interface PollInput {
+  question: string;
+  answers: string[];
+  hours: number;
+  multi: boolean;
+}
+
+export const LIMITS = {
+  messageText: 1500,
+  images: 4,
+  imageBytes: 8 * 1024 * 1024,
+  imageTypes: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'],
+  pollQuestion: 300,
+  pollAnswers: 10,
+  pollAnswerText: 55,
+  pollMaxHours: 768,
+};
+
+export interface SendReport {
+  /** Where it went: a channel mention for forum posts, or "DMs". */
+  where: string;
+  tagged: number;
+  failed: number;
+}
+
+/**
+ * Everything a host or mod can do to an event, shared by the #event-management panel and the website,
+ * so both behave the same and both write the same log lines.
+ */
+export class EventActions {
+  constructor(
+    private readonly config: Config,
+    private readonly store: EventStore,
+    private readonly rsvp: RsvpService,
+    private readonly bridge: Bridge,
+  ) {}
+
+  async edit(e: EventRow, input: EditInput, actorId: string, via: Via): Promise<{ row: EventRow; warning?: string }> {
+    const title = input.title.trim();
+    if (!title) throw new UserError('The title can’t be empty.');
+    if (title.length > 100) throw new UserError('The title can be at most 100 characters.');
+    if (input.startAt < Date.now()) throw new UserError('That time is in the past.');
+    if (input.cap != null && (!Number.isInteger(input.cap) || input.cap < 1)) {
+      throw new UserError('Places has to be a whole number, or empty for no limit.');
+    }
+    const endAt = e.endAt != null ? input.startAt + (e.endAt - e.startAt) : null;
+    const row = this.store.applyEdit(e, {
+      title,
+      description: input.description.trim().slice(0, 1000),
+      location: input.location.trim().slice(0, 100),
+      startAt: input.startAt,
+      endAt,
+      cap: input.cap,
+    });
+    this.store.log(e.id, describeEdit(e, row), via, actorId);
+
+    let warning: string | undefined;
+    try {
+      await this.bridge.editDiscordEvent(row, {
+        name: row.title,
+        description: row.description,
+        location: row.location,
+        startAt: row.startAt,
+        endAt: row.endAt,
+      });
+    } catch (err) {
+      log.warn(`Couldn't update the Discord event for #${e.id}`, err);
+      warning = 'The Discord event itself couldn’t be updated (the bot needs Manage Events).';
+    }
+    const promoted = row.cap !== e.cap ? this.rsvp.promote(row) : [];
+    await this.bridge.handleResult(row, { outcome: 'already', promoted, changed: true });
+    return { row: this.rsvp.getEvent(e.id) ?? row, warning };
+  }
+
+  async setSignups(e: EventRow, open: boolean, actorId: string, via: Via): Promise<EventRow> {
+    const row = this.store.setSignupsOpen(e.id, open);
+    this.store.log(e.id, `changed signups: ${e.signupsOpen ? 'open' : 'closed'} → ${open ? 'open' : 'closed'}`, via, actorId);
+    await this.bridge.afterChange(row);
+    return row;
+  }
+
+  async setRepeat(e: EventRow, repeat: string | null, actorId: string, via: Via): Promise<EventRow> {
+    if (repeat && !['weekly', 'biweekly', 'monthly'].includes(repeat)) throw new UserError('Unknown repeat option.');
+    if (await this.bridge.discordRecurs(e)) {
+      throw new UserError('This event repeats using Discord’s own repeat setting. Change it on the Discord event itself.');
+    }
+    const row = this.store.setRepeat(e.id, repeat);
+    this.store.log(e.id, `changed repeats: ${e.repeat ?? 'does not repeat'} → ${repeat ?? 'does not repeat'}`, via, actorId);
+    await this.bridge.afterChange(row);
+    return row;
+  }
+
+  async setToggles(
+    e: EventRow,
+    t: Partial<{ notifyHost: boolean; rolesEnabled: boolean; potluckEnabled: boolean }>,
+    actorId: string,
+    via: Via,
+  ): Promise<EventRow> {
+    const names = { notifyHost: 'tell me who joins and leaves', rolesEnabled: 'the roles', potluckEnabled: 'the potluck sheet' };
+    let row = e;
+    for (const key of Object.keys(names) as (keyof typeof names)[]) {
+      const v = t[key];
+      if (v === undefined || v === e[key]) continue;
+      row = this.store.setFlag(e.id, key, v);
+      this.store.log(e.id, `changed ${names[key]}: ${e[key] ? 'on' : 'off'} → ${v ? 'on' : 'off'}`, via, actorId);
+    }
+    if (row !== e) await this.bridge.afterChange(row);
+    return row;
+  }
+
+  async cancel(e: EventRow, message: string, actorId: string, via: Via): Promise<SendReport | null> {
+    if (e.status === 'cancelled') throw new UserError('That event is already cancelled.');
+    const ids = everyone(this.rsvp, e).map((r) => r.userId);
+    const row = this.store.setStatus(e.id, 'cancelled');
+    this.store.log(e.id, `cancelled the event${message ? `: ${message}` : ''}`, via, actorId);
+    await this.bridge.editDiscordEvent(row, { cancel: true }).catch((err) => log.warn(`Couldn't cancel Discord event #${e.id}`, err));
+    const head = [`❌ **${escapeMarkdown(e.title)}** has been cancelled.`, ...(message ? ['', message.slice(0, LIMITS.messageText)] : [])].join('\n');
+    const report = await this.postToEvent(row, head, ids);
+    await this.bridge.afterChange(row);
+    return report;
+  }
+
+  /** Message people: in the forum post with pings, or a DM to each person. */
+  async message(
+    e: EventRow,
+    input: { text: string; who: Audience; how: Delivery; files?: Attachment[] },
+    actorId: string,
+    via: Via,
+  ): Promise<SendReport> {
+    const text = input.text.trim();
+    if (!text) throw new UserError('Write a message first.');
+    if (text.length > LIMITS.messageText) throw new UserError(`Messages can be at most ${LIMITS.messageText} characters.`);
+    const files = input.files ?? [];
+    if (files.length > LIMITS.images) throw new UserError(`At most ${LIMITS.images} images.`);
+    if (files.reduce((n, f) => n + f.data.length, 0) > LIMITS.imageBytes) throw new UserError('Images can be 8 MB in total.');
+
+    const ids = this.audience(e, input.who);
+    const head = `📣 **${escapeMarkdown(e.title)}** — from <@${actorId}>\n${text}`;
+    const extra: MessageCreateOptions = files.length ? { files: files.map((f) => ({ attachment: f.data, name: f.name })) } : {};
+    const report =
+      input.how === 'dm' ? await this.dmEach(ids, { content: head, ...extra }) : await this.postToEvent(e, head, ids, extra);
+    if (!report) throw new UserError('This event has no forum post to send to. Try sending as DMs.');
+    this.store.log(e.id, `messaged ${input.who === 'going' ? 'Going' : 'Going and Maybe'} by ${input.how === 'dm' ? 'DM' : 'forum post'}`, via, actorId);
+    return report;
+  }
+
+  /** A native Discord poll ("Discord counts the votes"). */
+  async poll(e: EventRow, input: PollInput & { who: Audience; how: Delivery }, actorId: string, via: Via): Promise<SendReport> {
+    const question = input.question.trim();
+    const answers = input.answers.map((a) => a.trim()).filter(Boolean);
+    if (!question) throw new UserError('Ask a question first.');
+    if (question.length > LIMITS.pollQuestion) throw new UserError(`The question can be at most ${LIMITS.pollQuestion} characters.`);
+    if (answers.length < 1) throw new UserError('Add at least one answer.');
+    if (answers.length > LIMITS.pollAnswers) throw new UserError(`At most ${LIMITS.pollAnswers} answers.`);
+    if (answers.some((a) => a.length > LIMITS.pollAnswerText)) throw new UserError(`Answers can be at most ${LIMITS.pollAnswerText} characters.`);
+    const hours = Math.round(input.hours);
+    if (!(hours >= 1 && hours <= LIMITS.pollMaxHours)) throw new UserError(`Polls can stay open 1 to ${LIMITS.pollMaxHours} hours.`);
+
+    const ids = this.audience(e, input.who);
+    const poll: MessageCreateOptions = {
+      poll: {
+        question: { text: question },
+        answers: answers.map((text) => ({ text })),
+        duration: hours,
+        allowMultiselect: input.multi,
+      },
+    };
+    const head = `📊 **${escapeMarkdown(e.title)}** — poll from <@${actorId}>`;
+    const report =
+      input.how === 'dm' ? await this.dmEach(ids, { content: head, ...poll }) : await this.postToEvent(e, head, ids, poll);
+    if (!report) throw new UserError('This event has no forum post to send to. Try sending as DMs.');
+    this.store.log(e.id, `sent a poll: ${question}`, via, actorId);
+    return report;
+  }
+
+  async addPerson(e: EventRow, userId: string, actorId: string, via: Via) {
+    const displayName = await this.bridge.displayName(userId);
+    const res = this.rsvp.join(e, { userId, displayName, source: via === 'web' ? 'web' : 'admin', bypassClosed: true });
+    if (res.changed) this.store.log(e.id, `added ${displayName} → ${res.outcome}`, via, actorId);
+    await this.bridge.handleResult(e, res, userId);
+    return res.outcome;
+  }
+
+  async removePerson(e: EventRow, userId: string, actorId: string, via: Via) {
+    const res = this.rsvp.leave(e, { userId, source: 'admin' });
+    await this.bridge.handleResult(e, res, userId);
+    return res.outcome;
+  }
+
+  /** Redraw everything that shows the event (after role changes and the like). */
+  async refresh(e: EventRow) {
+    await this.bridge.afterChange(this.rsvp.getEvent(e.id) ?? e);
+  }
+
+  async setName(userId: string, name: string | null) {
+    this.rsvp.setNameOverride(userId, name?.trim().slice(0, 32) || null);
+    await this.bridge.refreshAll();
+  }
+
+  // ---- helpers
+
+  private audience(e: EventRow, who: Audience): string[] {
+    const r = this.rsvp.roster(e);
+    return (who === 'going+maybe' ? [...r.going, ...r.maybe] : r.going).map((x) => x.userId);
+  }
+
+  /**
+   * Posts in the event's forum post (or #event-reminders if it has none), pinging only these user IDs.
+   * `extra` (files or a poll) rides on the first message. Returns null if there's nowhere to post.
+   */
+  async postToEvent(e: EventRow, head: string, ids: string[], extra: MessageCreateOptions = {}): Promise<SendReport | null> {
+    const target = e.forumThreadId ?? this.config.remindersChannelId;
+    if (!target) return null;
+    const hasExtra = Object.keys(extra).length > 0;
+    // Long text, files and polls go on their own so header + mentions never pass Discord's 2000 characters.
+    const separate = hasExtra || head.length > 250;
+    if (separate) await this.bridge.send(target, { content: head.slice(0, 2000), ...extra, allowedMentions: { parse: [] } });
+    const messages = withMentions(separate ? '' : head, ids).map((m) => m.trim()).filter(Boolean);
+    for (let n = 0; n < messages.length; n++) {
+      const users = ids.slice(n * MENTIONS_PER_MESSAGE, (n + 1) * MENTIONS_PER_MESSAGE);
+      await this.bridge.send(target, { content: messages[n], allowedMentions: { parse: [], users } });
+    }
+    return { where: `<#${target}>`, tagged: ids.length, failed: 0 };
+  }
+
+  private async dmEach(ids: string[], payload: MessageCreateOptions): Promise<SendReport> {
+    let failed = 0;
+    for (const id of ids) {
+      if (!(await this.bridge.dm(id, { ...payload, allowedMentions: { parse: [] } }))) failed++;
+    }
+    return { where: 'DMs', tagged: ids.length, failed };
+  }
+}
+
+function everyone(rsvp: RsvpService, e: EventRow): RsvpRow[] {
+  const r = rsvp.roster(e);
+  return [...r.going, ...r.maybe, ...r.waitlist];
+}
+
+function describeEdit(before: EventRow, after: EventRow): string {
+  const changed: string[] = [];
+  if (before.title !== after.title) changed.push('title');
+  if (before.startAt !== after.startAt) changed.push('time');
+  if (before.location !== after.location) changed.push('place');
+  if (before.cap !== after.cap) changed.push(`places: ${before.cap ?? 'no limit'} → ${after.cap ?? 'no limit'}`);
+  if (before.description !== after.description) changed.push('about');
+  return changed.length ? `edited ${changed.join(', ')}` : 'saved the details (no changes)';
+}

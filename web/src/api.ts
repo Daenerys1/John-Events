@@ -1,0 +1,113 @@
+export interface Me {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  isMod: boolean;
+}
+
+export interface EventSummary {
+  id: number;
+  title: string;
+  startAt: number;
+  when: string;
+  location: string;
+  status: string;
+  signupsOpen: boolean;
+  repeat: string | null;
+  going: number;
+  cap: number | null;
+}
+
+export interface Person {
+  userId: string;
+  name: string;
+  isHost: boolean;
+  at: number;
+  source: string;
+}
+
+export interface Detail {
+  event: {
+    id: number;
+    title: string;
+    description: string;
+    location: string;
+    startAt: number;
+    endAt: number | null;
+    when: string;
+    whenInput: string;
+    timezone: string;
+    cap: number | null;
+    repeat: string | null;
+    discordRepeats: boolean;
+    signupsOpen: boolean;
+    status: string;
+    notifyHost: boolean;
+    rolesEnabled: boolean;
+    potluckEnabled: boolean;
+    host: { id: string; name: string };
+    discordUrl: string;
+    forumUrl: string | null;
+    mapUrl: string | null;
+  };
+  roster: { going: Person[]; maybe: Person[]; waitlist: Person[] };
+  roles: { id: number; name: string; cap: number | null; countsTowardGoing: boolean; people: string[] }[];
+  log: { at: number; who: string; action: string; via: string }[];
+  me: { id: string; isMod: boolean; isHost: boolean };
+  limits: { messageText: number; images: number; imageBytes: number; pollAnswers: number; pollAnswerText: number; pollMaxHours: number };
+  warning?: string;
+}
+
+export interface SendReport {
+  where: string;
+  tagged: number;
+  failed: number;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const isForm = body instanceof FormData;
+  const res = await fetch(url, {
+    method,
+    credentials: 'same-origin',
+    headers: {
+      'x-requested-with': 'john-events',
+      ...(body !== undefined && !isForm ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError((data as { error?: string }).error ?? `Request failed (${res.status})`, res.status);
+  return data as T;
+}
+
+export const api = {
+  me: () => call<Me>('GET', '/api/me'),
+  logout: () => call('POST', '/auth/logout'),
+  events: (past = false) => call<EventSummary[]>('GET', `/api/events${past ? '?past=1' : ''}`),
+  event: (id: number) => call<Detail>('GET', `/api/events/${id}`),
+  edit: (id: number, body: { title: string; description: string; location: string; when: string; cap: number | null; repeat: string | null }) =>
+    call<Detail>('PATCH', `/api/events/${id}`, body),
+  settings: (id: number, body: Partial<{ signupsOpen: boolean; notifyHost: boolean; rolesEnabled: boolean; potluckEnabled: boolean }>) =>
+    call<Detail>('POST', `/api/events/${id}/settings`, body),
+  cancel: (id: number, message: string) => call<Detail & { report: SendReport | null }>('POST', `/api/events/${id}/cancel`, { message }),
+  addPerson: (id: number, userId: string) => call<Detail & { outcome: string }>('POST', `/api/events/${id}/people`, { userId }),
+  removePerson: (id: number, userId: string) => call<Detail & { outcome: string }>('DELETE', `/api/events/${id}/people/${userId}`),
+  members: (q: string) => call<{ id: string; name: string; avatarUrl: string | null }[]>('GET', `/api/members?q=${encodeURIComponent(q)}`),
+  message: (id: number, form: FormData) => call<{ report: SendReport }>('POST', `/api/events/${id}/message`, form),
+  poll: (id: number, body: { question: string; answers: string[]; hours: number; multi: boolean; who: string; how: string }) =>
+    call<{ report: SendReport }>('POST', `/api/events/${id}/poll`, body),
+  addRole: (id: number, body: { name: string; cap: number | null; countsTowardGoing: boolean }) => call<Detail>('POST', `/api/events/${id}/roles`, body),
+  editRole: (id: number, roleId: number, body: Partial<{ name: string; cap: number | null; countsTowardGoing: boolean }>) =>
+    call<Detail>('PATCH', `/api/events/${id}/roles/${roleId}`, body),
+  deleteRole: (id: number, roleId: number) => call<Detail>('DELETE', `/api/events/${id}/roles/${roleId}`),
+  setName: (userId: string, name: string | null) => call('POST', '/api/names', { userId, name }),
+};

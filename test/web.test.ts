@@ -1,0 +1,186 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { openDb } from '../src/db/client.js';
+import { EventStore } from '../src/events/store.js';
+import { RsvpService } from '../src/rsvp/service.js';
+import { EventActions } from '../src/discord/actions.js';
+import { buildServer, type Member } from '../src/web/server.js';
+import { makeSession, readSession, SESSION_COOKIE } from '../src/web/session.js';
+import type { Config } from '../src/config.js';
+
+const secret = 'x'.repeat(40);
+const config = {
+  timezone: 'America/Los_Angeles',
+  websiteUrl: 'http://localhost:3000',
+  modRoleIds: [],
+  remindersChannelId: 'rem',
+  web: { clientId: 'c', clientSecret: 's', sessionSecret: secret, port: 0, host: '127.0.0.1' },
+} as unknown as Config;
+
+const people: Record<string, Member> = {
+  '1000000000000000001': { id: '1000000000000000001', name: 'Host', avatarUrl: null, isMod: false },
+  '1000000000000000002': { id: '1000000000000000002', name: 'Rando', avatarUrl: null, isMod: false },
+  '1000000000000000003': { id: '1000000000000000003', name: 'Mod', avatarUrl: null, isMod: true },
+};
+const [HOST, RANDO, MOD] = Object.keys(people);
+
+let ctx: Awaited<ReturnType<typeof setup>>;
+async function setup() {
+  const db = openDb(':memory:');
+  const store = new EventStore(db);
+  const rsvp = new RsvpService(db);
+  const bridge = {
+    afterChange: vi.fn(async () => {}),
+    handleResult: vi.fn(async () => {}),
+    discordRecurs: vi.fn(async () => false),
+    editDiscordEvent: vi.fn(async () => {}),
+    refreshAll: vi.fn(async () => {}),
+    send: vi.fn(async () => {}),
+    dm: vi.fn(async () => true),
+    displayName: vi.fn(async (id: string) => people[id]?.name ?? id),
+  };
+  const actions = new EventActions(config, store, rsvp, bridge);
+  const directory = {
+    member: async (id: string) => people[id] ?? null,
+    search: async (q: string) => Object.values(people).filter((p) => p.name.toLowerCase().includes(q.toLowerCase())),
+    name: async (id: string) => people[id]?.name ?? 'someone',
+    discordRecurs: async () => false,
+  };
+  const app = await buildServer({ config, store, rsvp, actions, directory, oauth: { exchange: async (code) => code } });
+  const e = store.create({
+    discordEventId: 'd1', guildId: 'g', title: 'Board games', description: '', location: 'Glass Die',
+    startAt: Date.now() + 86_400_000, endAt: Date.now() + 90_000_000, hostId: HOST, status: 'scheduled',
+  });
+  rsvp.join(e, { userId: HOST, displayName: 'Host', source: 'host' });
+  return { app, store, rsvp, bridge, e };
+}
+const as = (uid: string) => ({ cookie: `${SESSION_COOKIE}=${makeSession(secret, uid)}`, 'x-requested-with': 'john-events' });
+
+beforeEach(async () => {
+  ctx = await setup();
+});
+
+describe('session cookie', () => {
+  it('round-trips and rejects tampering and expiry', () => {
+    const v = makeSession(secret, HOST);
+    expect(readSession(secret, v)).toBe(HOST);
+    expect(readSession(secret, v.replace(HOST, RANDO))).toBeNull();
+    expect(readSession('y'.repeat(40), v)).toBeNull();
+    expect(readSession(secret, v, Date.now() + 31 * 86_400_000)).toBeNull();
+  });
+});
+
+describe('login', () => {
+  it('only server members get a session', async () => {
+    const start = await ctx.app.inject({ url: '/auth/login' });
+    expect(start.statusCode).toBe(302);
+    const state = /je_oauth_state=([^;]+)/.exec(String(start.headers['set-cookie']))![1];
+    const ok = await ctx.app.inject({ url: `/auth/callback?code=${HOST}&state=${state}`, headers: { cookie: `je_oauth_state=${state}` } });
+    expect(ok.headers.location).toBe('/events');
+    expect(String(ok.headers['set-cookie'])).toContain(SESSION_COOKIE);
+    const outsider = await ctx.app.inject({ url: `/auth/callback?code=999999999999999999&state=${state}`, headers: { cookie: `je_oauth_state=${state}` } });
+    expect(outsider.headers.location).toBe('/?login=not-a-member');
+    const badState = await ctx.app.inject({ url: `/auth/callback?code=${HOST}&state=nope`, headers: { cookie: `je_oauth_state=${state}` } });
+    expect(badState.headers.location).toBe('/?login=failed');
+  });
+});
+
+describe('API', () => {
+  it('needs sign in', async () => {
+    expect((await ctx.app.inject({ url: '/api/events' })).statusCode).toBe(401);
+  });
+
+  it('my events: hosts see theirs, others see none, mods see all', async () => {
+    const list = (uid: string) => ctx.app.inject({ url: '/api/events', headers: as(uid) }).then((r) => r.json());
+    expect((await list(HOST)).map((e: { title: string }) => e.title)).toEqual(['Board games']);
+    expect(await list(RANDO)).toEqual([]);
+    expect((await list(MOD)).length).toBe(1);
+  });
+
+  it('settings page is host/mod only', async () => {
+    expect((await ctx.app.inject({ url: `/api/events/${ctx.e.id}`, headers: as(RANDO) })).statusCode).toBe(403);
+    const r = await ctx.app.inject({ url: `/api/events/${ctx.e.id}`, headers: as(MOD) });
+    expect(r.statusCode).toBe(200);
+    const body = r.json();
+    expect(body.roster.going[0]).toMatchObject({ name: 'Host', isHost: true });
+    expect(body.event.when).toMatch(/P[SD]T$/);
+    expect(body.log.map((l: { action: string }) => l.action)).toContain('created the event');
+  });
+
+  it('rejects writes without our header (CSRF)', async () => {
+    const r = await ctx.app.inject({
+      method: 'POST', url: `/api/events/${ctx.e.id}/settings`,
+      headers: { cookie: as(HOST).cookie }, payload: { signupsOpen: false },
+    });
+    expect(r.statusCode).toBe(403);
+  });
+
+  it('edits details, toggles, and logs via web', async () => {
+    const when = '2030-07-11T20:00';
+    const r = await ctx.app.inject({
+      method: 'PATCH', url: `/api/events/${ctx.e.id}`, headers: as(HOST),
+      payload: { title: 'Board games!', description: 'bring snacks', location: 'Glass Die', when, cap: 6, repeat: 'weekly' },
+    });
+    expect(r.statusCode).toBe(200);
+    const b = r.json();
+    expect(b.event).toMatchObject({ title: 'Board games!', cap: 6, repeat: 'weekly', whenInput: when });
+    expect(ctx.bridge.editDiscordEvent).toHaveBeenCalled();
+
+    const t = await ctx.app.inject({
+      method: 'POST', url: `/api/events/${ctx.e.id}/settings`, headers: as(HOST),
+      payload: { signupsOpen: false, notifyHost: true, rolesEnabled: true },
+    });
+    expect(t.json().event).toMatchObject({ signupsOpen: false, notifyHost: true, rolesEnabled: true });
+    const actions = t.json().log.map((l: { action: string; via: string }) => `${l.action} (${l.via})`);
+    expect(actions).toContain('changed the roles: off → on (web)');
+    expect(actions).toContain('changed signups: open → closed (web)');
+  });
+
+  it('bad input gets a readable 400', async () => {
+    const r = await ctx.app.inject({
+      method: 'PATCH', url: `/api/events/${ctx.e.id}`, headers: as(HOST),
+      payload: { title: '', description: '', location: '', when: '2030-07-11T20:00', cap: null },
+    });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error).toMatch(/title/);
+  });
+
+  it('roster add/remove and roles', async () => {
+    let r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/people`, headers: as(HOST), payload: { userId: RANDO } });
+    expect(r.json().outcome).toBe('going');
+    r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Setup (6:00)', cap: 2 } });
+    expect(r.json().roles[0]).toMatchObject({ name: 'Setup (6:00)', cap: 2, countsTowardGoing: true });
+    ctx.rsvp.roles.toggle(r.json().roles[0].id, RANDO);
+    r = await ctx.app.inject({ url: `/api/events/${ctx.e.id}`, headers: as(HOST) });
+    expect(r.json().roles[0].people).toEqual(['Rando']);
+    r = await ctx.app.inject({ method: 'DELETE', url: `/api/events/${ctx.e.id}/people/${RANDO}`, headers: as(HOST) });
+    expect(r.json().roster.going.map((p: { name: string }) => p.name)).toEqual(['Host']);
+    expect(r.json().roles[0].people).toEqual([]); // leaving drops their roles
+  });
+
+  it('messages and polls validate and send to the forum fallback with pings', async () => {
+    let r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/message`, headers: as(HOST), payload: { text: 'hi', who: 'going', how: 'forum' } });
+    expect(r.json().report).toMatchObject({ where: '<#rem>', tagged: 1 });
+    const sent = ctx.bridge.send.mock.calls.map((c) => c[1] as { allowedMentions: { parse: string[]; users?: string[] } });
+    expect(sent.every((m) => m.allowedMentions.parse.length === 0)).toBe(true);
+    r = await ctx.app.inject({
+      method: 'POST', url: `/api/events/${ctx.e.id}/poll`, headers: as(HOST),
+      payload: { question: 'Pizza?', answers: ['yes', 'x'.repeat(56)], hours: 24, multi: false, who: 'going', how: 'dm' },
+    });
+    expect(r.statusCode).toBe(400);
+    r = await ctx.app.inject({
+      method: 'POST', url: `/api/events/${ctx.e.id}/poll`, headers: as(HOST),
+      payload: { question: 'Pizza?', answers: ['yes', 'no'], hours: 24, multi: true, who: 'going', how: 'dm' },
+    });
+    expect(r.json().report).toMatchObject({ where: 'DMs', tagged: 1, failed: 0 });
+  });
+
+  it('cancel', async () => {
+    const r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/cancel`, headers: as(HOST), payload: { message: 'rain' } });
+    expect(r.json().event.status).toBe('cancelled');
+  });
+
+  it('display names are mod only', async () => {
+    expect((await ctx.app.inject({ method: 'POST', url: '/api/names', headers: as(HOST), payload: { userId: RANDO, name: 'R' } })).statusCode).toBe(403);
+    expect((await ctx.app.inject({ method: 'POST', url: '/api/names', headers: as(MOD), payload: { userId: RANDO, name: 'R' } })).statusCode).toBe(200);
+  });
+});

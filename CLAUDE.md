@@ -90,9 +90,9 @@ tracking and nudges, replies view, forum chat mirror.
 
 ## Stack
 
-TypeScript on Node 20+, discord.js v14, SQLite via Drizzle ORM (better-sqlite3), Luxon. Later: Fastify API + React
-(Vite) settings site in the same process, Discord OAuth2, DB-backed scheduler loop, googleapis with the owner's OAuth
-refresh token. Hosting: one small always-on box with a persistent disk.
+TypeScript on Node 20+, discord.js v14, SQLite via Drizzle ORM (better-sqlite3), Luxon, Fastify 5 API + React 19
+(Vite) settings site in the same process, Discord OAuth2, DB-backed scheduler loop. Later: googleapis with the owner's
+OAuth refresh token. Hosting: one small always-on box with a persistent disk.
 
 ## Build order
 
@@ -126,7 +126,15 @@ refresh token. Hosting: one small always-on box with a persistent disk.
      cancels the Discord event, and posts in the forum post tagging everyone signed up.
    - More… → Announce (tags Going, or Going + Maybe), Add / remove people (bypasses closed signups), Display names
      (mods only, global `name_overrides`). Posts go to the forum post, or #event-reminders if there's no post.
-6. Website: login, My events, settings page (details, toggles, roster, log, roles), messages, polls.
+6. ✅ Website (`src/web/server.ts` Fastify API + `web/` React app built to `dist/site`, served by the bot when
+   `WEBSITE_URL`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `SESSION_SECRET` are set):
+   - Discord OAuth (`identify`), must be a server member; signed cookie session (`src/web/session.ts`). Non-GET `/api`
+     calls need the `x-requested-with: john-events` header (CSRF).
+   - Same permission rule as the panel: host of the event or a mod. All changes go through `EventActions`
+     (`src/discord/actions.ts`), shared with #event-management, so Discord, the board, forum and log stay in sync.
+   - Roles: `event_roles` / `role_signups` (`src/events/roles.ts`). When on, the Details card gets a role picker;
+     a role that counts toward Going also joins the person. Turning roles off hides them; nothing is deleted.
+   - Potluck toggle is stored only; the sheet is step 7.
 7. Potluck Google Sheet and the bring-something reminder.
 8. Then: the calendar.
 
@@ -135,7 +143,8 @@ refresh token. Hosting: one small always-on box with a persistent disk.
 - `src/index.ts` entry. `src/config.ts` env.
 - `src/db/schema.ts` tables; `drizzle/` migrations (run automatically on start). After changing the schema:
   `npm run db:generate -- --name <change>`.
-- `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows.
+- `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows. `src/events/roles.ts` sign-up roles.
+- `src/web/` website API + session; `web/` React app (`npm run dev:web`, `npm run build:web`).
 - `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
-  `text.ts` user-facing wording, `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `checks.ts` startup checklist.
+  `text.ts` user-facing wording, `actions.ts` shared event changes (panel + website), `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `checks.ts` startup checklist.
 - `npm test` (vitest), `npm run typecheck`, `npm run dev` (tsx watch).

@@ -1,5 +1,6 @@
 import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
+import { RoleService } from '../events/roles.js';
 import {
   eventLog,
   events,
@@ -47,7 +48,11 @@ export interface Roster {
 const now = () => Date.now();
 
 export class RsvpService {
-  constructor(private readonly db: Db) {}
+  readonly roles: RoleService;
+
+  constructor(private readonly db: Db) {
+    this.roles = new RoleService(db);
+  }
 
   getEventByDiscordId(discordEventId: string): EventRow | undefined {
     return this.db.select().from(events).where(eq(events.discordEventId, discordEventId)).get();
@@ -122,6 +127,7 @@ export class RsvpService {
       const existing = this.find(event.id, actor.userId);
       if (!existing) return result('not_on_list');
       this.db.delete(rsvps).where(eq(rsvps.id, existing.id)).run();
+      this.roles.dropAll(event.id, actor.userId);
       if (actor.source !== 'interested') {
         this.db.insert(optOuts).values({ eventId: event.id, userId: actor.userId }).onConflictDoNothing().run();
       }
@@ -172,6 +178,7 @@ export class RsvpService {
         this.db.delete(rsvps).where(eq(rsvps.id, r.id)).run();
         this.db.insert(optOuts).values({ eventId: event.id, userId: r.userId }).onConflictDoNothing().run();
       }
+      this.roles.resetExcept(event.id, event.hostId);
       this.log(event.id, { userId: event.hostId, source: 'host' }, `recurring reset (${removed.length} removed)`, 'auto');
       return removed.map((r) => r.userId);
     });

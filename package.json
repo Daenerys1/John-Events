@@ -5,10 +5,12 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p web/tsconfig.json",
     "test": "vitest run",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "build:web": "vite build",
+    "dev:web": "vite"
   },
   "repository": {
     "type": "git",
@@ -22,21 +24,31 @@
   },
   "homepage": "https://github.com/daenerys1/john-events#readme",
   "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/multipart": "^10.1.10",
+    "@fastify/static": "^11.0.0",
     "better-sqlite3": "^13.2.0",
     "discord.js": "^14.28.1",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.10",
     "luxon": "^3.7.2"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
     "@types/luxon": "^3.7.6",
     "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2",
-    "esbuild": "^0.28.2"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   },
   "private": true,
   "type": "module",

@@ -1,0 +1,527 @@
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import cookie from '@fastify/cookie';
+import multipart from '@fastify/multipart';
+import fastifyStatic from '@fastify/static';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DateTime } from 'luxon';
+import type { Config } from '../config.js';
+import type { EventRow } from '../db/schema.js';
+import type { EventStore } from '../events/store.js';
+import type { RsvpService } from '../rsvp/service.js';
+import { LIMITS, UserError, type Attachment, type Audience, type Delivery, type EventActions } from '../discord/actions.js';
+import { log } from '../util/log.js';
+import { SESSION_COOKIE, SESSION_DAYS, makeSession, randomState, readSession } from './session.js';
+
+export interface Member {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  isMod: boolean;
+}
+
+/** Live lookups in the Discord server, provided by the bot. */
+export interface Directory {
+  /** null if they're not in the server. */
+  member(userId: string): Promise<Member | null>;
+  search(query: string): Promise<Member[]>;
+  /** Best-effort name for log lines; never throws. */
+  name(userId: string): Promise<string>;
+  discordRecurs(event: EventRow): Promise<boolean>;
+}
+
+export interface WebDeps {
+  config: Config;
+  store: EventStore;
+  rsvp: RsvpService;
+  actions: EventActions;
+  directory: Directory;
+  /** Swappable in tests. */
+  oauth?: OAuth;
+}
+
+export interface OAuth {
+  /** Trades the login code for the Discord user ID. */
+  exchange(code: string, redirectUri: string): Promise<string>;
+}
+
+const discordOAuth = (clientId: string, clientSecret: string): OAuth => ({
+  async exchange(code, redirectUri) {
+    const tokenRes = await fetch('https://discord.com/api/oauth2/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: redirectUri,
+      }),
+    });
+    if (!tokenRes.ok) throw new Error(`Discord token exchange failed: ${tokenRes.status}`);
+    const token = (await tokenRes.json()) as { access_token: string; token_type: string };
+    const meRes = await fetch('https://discord.com/api/users/@me', {
+      headers: { Authorization: `${token.token_type} ${token.access_token}` },
+    });
+    if (!meRes.ok) throw new Error(`Discord /users/@me failed: ${meRes.status}`);
+    const me = (await meRes.json()) as { id: string };
+    return me.id;
+  },
+});
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    member: Member | null;
+  }
+}
+
+const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../dist/site');
+
+export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
+  const { config, store, rsvp, actions, directory } = deps;
+  const web = config.web!;
+  const baseUrl = config.websiteUrl!;
+  const redirectUri = `${baseUrl}/auth/callback`;
+  const oauth = deps.oauth ?? discordOAuth(web.clientId, web.clientSecret);
+  const secure = baseUrl.startsWith('https://');
+  const tz = config.timezone;
+
+  const app = Fastify({ logger: false, trustProxy: true, bodyLimit: 1024 * 1024 });
+  await app.register(cookie);
+  await app.register(multipart, {
+    limits: { files: LIMITS.images, fileSize: LIMITS.imageBytes, fields: 10, fieldSize: 8 * 1024 },
+  });
+
+  app.decorateRequest('member', null);
+  app.addHook('onRequest', async (req) => {
+    const uid = readSession(web.sessionSecret, req.cookies[SESSION_COOKIE]);
+    req.member = uid ? await directory.member(uid).catch(() => null) : null;
+  });
+
+  // CSRF: writes must come from our own page (a custom header can't be sent cross-site without CORS).
+  app.addHook('preHandler', async (req, reply) => {
+    if (req.method !== 'GET' && req.url.startsWith('/api/') && req.headers['x-requested-with'] !== 'john-events') {
+      return reply.code(403).send({ error: 'Missing request header.' });
+    }
+  });
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof UserError) return reply.code(400).send({ error: err.message });
+    const code = (err as { statusCode?: number }).statusCode;
+    if (code && code < 500) return reply.code(code).send({ error: (err as Error).message });
+    log.error('Web request failed', err);
+    return reply.code(500).send({ error: 'Something went wrong on our side.' });
+  });
+
+  // ------------------------------------------------------------ auth
+
+  app.get('/auth/login', async (_req, reply) => {
+    const state = randomState();
+    reply.setCookie('je_oauth_state', state, { path: '/auth', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
+    const url = new URL('https://discord.com/oauth2/authorize');
+    url.search = new URLSearchParams({
+      client_id: web.clientId,
+      response_type: 'code',
+      redirect_uri: redirectUri,
+      scope: 'identify',
+      state,
+      prompt: 'none',
+    }).toString();
+    return reply.redirect(url.toString());
+  });
+
+  app.get('/auth/callback', async (req: FastifyRequest<{ Querystring: { code?: string; state?: string } }>, reply) => {
+    const { code, state } = req.query;
+    if (!code || !state || state !== req.cookies.je_oauth_state) return reply.redirect('/?login=failed');
+    let userId: string;
+    try {
+      userId = await oauth.exchange(code, redirectUri);
+    } catch (e) {
+      log.warn('Login failed', e);
+      return reply.redirect('/?login=failed');
+    }
+    const member = await directory.member(userId).catch(() => null);
+    if (!member) return reply.redirect('/?login=not-a-member');
+    reply.clearCookie('je_oauth_state', { path: '/auth' });
+    reply.setCookie(SESSION_COOKIE, makeSession(web.sessionSecret, userId), {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'lax',
+      secure,
+      maxAge: SESSION_DAYS * 86_400,
+    });
+    return reply.redirect('/events');
+  });
+
+  app.post('/auth/logout', async (_req, reply) => {
+    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true };
+  });
+
+  // ------------------------------------------------------------ helpers
+
+  const requireMember = (req: FastifyRequest, reply: FastifyReply): Member | null => {
+    if (!req.member) {
+      void reply.code(401).send({ error: 'Sign in first.' });
+      return null;
+    }
+    return req.member;
+  };
+
+  /** The event, if this person may manage it (host or mod). Sends the error otherwise. */
+  const managed = (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply): { me: Member; e: EventRow } | null => {
+    const me = requireMember(req, reply);
+    if (!me) return null;
+    const e = rsvp.getEvent(Number(req.params.id));
+    if (!e) {
+      void reply.code(404).send({ error: 'No such event.' });
+      return null;
+    }
+    if (!me.isMod && me.id !== e.hostId) {
+      void reply.code(403).send({ error: 'Only the host or a mod can manage this event.' });
+      return null;
+    }
+    return { me, e };
+  };
+
+  const summary = (e: EventRow) => {
+    const r = rsvp.roster(e);
+    return {
+      id: e.id,
+      title: e.title,
+      startAt: e.startAt,
+      when: DateTime.fromMillis(e.startAt, { zone: tz }).toFormat('ccc, LLL d · h:mm a ZZZZ'),
+      location: e.location,
+      status: e.status,
+      signupsOpen: e.signupsOpen,
+      repeat: e.repeat,
+      going: r.going.length,
+      cap: e.cap,
+      hostId: e.hostId,
+    };
+  };
+
+  const detail = async (e: EventRow, me: Member) => {
+    const r = rsvp.roster(e);
+    const person = (row: (typeof r.going)[number]) => ({
+      userId: row.userId,
+      name: rsvp.nameFor(row),
+      isHost: row.userId === e.hostId,
+      at: row.createdAt,
+      source: row.source,
+    });
+    const names = new Map<string, string>();
+    for (const row of [...r.going, ...r.maybe, ...r.waitlist]) names.set(row.userId, rsvp.nameFor(row));
+    const nameOf = async (id: string | null) => {
+      if (!id) return 'automatic';
+      if (!names.has(id)) names.set(id, await directory.name(id));
+      return names.get(id)!;
+    };
+    const logRows = store.logFor(e.id, 200);
+    const log = [];
+    for (const l of logRows) log.push({ at: l.at, who: await nameOf(l.actorId), action: l.action, via: l.via });
+    const roles = [];
+    for (const role of rsvp.roles.list(e.id)) {
+      const people = [];
+      for (const id of role.userIds) people.push(await nameOf(id));
+      roles.push({ id: role.id, name: role.name, cap: role.cap, countsTowardGoing: role.countsTowardGoing, people });
+    }
+    const start = DateTime.fromMillis(e.startAt, { zone: tz });
+    return {
+      event: {
+        id: e.id,
+        title: e.title,
+        description: e.description,
+        location: e.location,
+        startAt: e.startAt,
+        endAt: e.endAt,
+        when: start.toFormat('ccc, LLL d, yyyy, hh:mm a ZZZZ'),
+        whenInput: start.toFormat("yyyy-MM-dd'T'HH:mm"),
+        timezone: tz,
+        cap: e.cap,
+        repeat: e.repeat,
+        discordRepeats: await directory.discordRecurs(e).catch(() => false),
+        signupsOpen: e.signupsOpen,
+        status: e.status,
+        notifyHost: e.notifyHost,
+        rolesEnabled: e.rolesEnabled,
+        potluckEnabled: e.potluckEnabled,
+        host: { id: e.hostId, name: await nameOf(e.hostId) },
+        discordUrl: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
+        forumUrl: e.forumThreadId ? `https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : null,
+        mapUrl: e.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.location)}` : null,
+      },
+      roster: { going: r.going.map(person), maybe: r.maybe.map(person), waitlist: r.waitlist.map(person) },
+      roles,
+      log,
+      me: { id: me.id, isMod: me.isMod, isHost: me.id === e.hostId },
+      limits: LIMITS,
+    };
+  };
+
+  // ------------------------------------------------------------ API
+
+  app.get('/api/me', async (req, reply) => {
+    const me = requireMember(req, reply);
+    if (!me) return;
+    return me;
+  });
+
+  /** My events: the ones I host. Mods see every event. */
+  app.get('/api/events', async (req: FastifyRequest<{ Querystring: { past?: string } }>, reply) => {
+    const me = requireMember(req, reply);
+    if (!me) return;
+    const list = req.query.past ? store.recent(100) : store.upcoming();
+    return list.filter((e) => me.isMod || e.hostId === me.id).map(summary);
+  });
+
+  app.get('/api/events/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    return detail(ok.e, ok.me);
+  });
+
+  app.patch(
+    '/api/events/:id',
+    async (
+      req: FastifyRequest<{
+        Params: { id: string };
+        Body: { title: string; description: string; location: string; when: string; cap: number | null; repeat?: string | null };
+      }>,
+      reply,
+    ) => {
+      const ok = managed(req, reply);
+      if (!ok) return;
+      const b = req.body ?? ({} as never);
+      const start = DateTime.fromISO(String(b.when ?? ''), { zone: tz });
+      if (!start.isValid) throw new UserError('Pick a date and time.');
+      const cap = b.cap == null || (b.cap as unknown) === '' ? null : Number(b.cap);
+      const { row, warning } = await actions.edit(
+        ok.e,
+        {
+          title: String(b.title ?? ''),
+          description: String(b.description ?? ''),
+          location: String(b.location ?? ''),
+          startAt: start.toMillis(),
+          cap,
+        },
+        ok.me.id,
+        'web',
+      );
+      let fresh = row;
+      if (b.repeat !== undefined && (b.repeat || null) !== (row.repeat || null)) {
+        fresh = await actions.setRepeat(row, b.repeat || null, ok.me.id, 'web');
+      }
+      return { ...(await detail(fresh, ok.me)), warning };
+    },
+  );
+
+  app.post(
+    '/api/events/:id/settings',
+    async (
+      req: FastifyRequest<{
+        Params: { id: string };
+        Body: Partial<{ signupsOpen: boolean; notifyHost: boolean; rolesEnabled: boolean; potluckEnabled: boolean }>;
+      }>,
+      reply,
+    ) => {
+      const ok = managed(req, reply);
+      if (!ok) return;
+      const b = req.body ?? {};
+      let e = ok.e;
+      if (typeof b.signupsOpen === 'boolean' && b.signupsOpen !== e.signupsOpen) {
+        e = await actions.setSignups(e, b.signupsOpen, ok.me.id, 'web');
+      }
+      const toggles = Object.fromEntries(
+        (['notifyHost', 'rolesEnabled', 'potluckEnabled'] as const)
+          .filter((k) => typeof b[k] === 'boolean')
+          .map((k) => [k, b[k]]),
+      );
+      e = await actions.setToggles(e, toggles, ok.me.id, 'web');
+      return detail(e, ok.me);
+    },
+  );
+
+  app.post('/api/events/:id/cancel', async (req: FastifyRequest<{ Params: { id: string }; Body: { message?: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const report = await actions.cancel(ok.e, String(req.body?.message ?? '').trim(), ok.me.id, 'web');
+    return { ...(await detail(rsvp.getEvent(ok.e.id)!, ok.me)), report };
+  });
+
+  app.post('/api/events/:id/people', async (req: FastifyRequest<{ Params: { id: string }; Body: { userId: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const userId = String(req.body?.userId ?? '');
+    if (!(await directory.member(userId))) throw new UserError('That person isn’t in the server.');
+    const outcome = await actions.addPerson(ok.e, userId, ok.me.id, 'web');
+    return { ...(await detail(rsvp.getEvent(ok.e.id)!, ok.me)), outcome };
+  });
+
+  app.delete('/api/events/:id/people/:userId', async (req: FastifyRequest<{ Params: { id: string; userId: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const outcome = await actions.removePerson(ok.e, req.params.userId, ok.me.id, 'web');
+    return { ...(await detail(rsvp.getEvent(ok.e.id)!, ok.me)), outcome };
+  });
+
+  app.get('/api/members', async (req: FastifyRequest<{ Querystring: { q?: string } }>, reply) => {
+    const me = requireMember(req, reply);
+    if (!me) return;
+    const q = String(req.query.q ?? '').trim();
+    if (q.length < 2) return [];
+    return (await directory.search(q)).map(({ id, name, avatarUrl }) => ({ id, name, avatarUrl }));
+  });
+
+  app.post('/api/events/:id/message', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const fields: Record<string, string> = {};
+    const files: Attachment[] = [];
+    if (req.isMultipart()) {
+      for await (const part of req.parts()) {
+        if (part.type === 'file') {
+          if (!LIMITS.imageTypes.includes(part.mimetype)) throw new UserError('Images must be JPEG, PNG, GIF or WebP.');
+          const data = await part.toBuffer();
+          if (part.file.truncated) throw new UserError('Images can be 8 MB in total.');
+          files.push({ name: part.filename || 'image', data });
+        } else {
+          fields[part.fieldname] = String(part.value);
+        }
+      }
+    } else {
+      Object.assign(fields, req.body ?? {});
+    }
+    const report = await actions.message(
+      ok.e,
+      { text: fields.text ?? '', who: audience(fields.who), how: delivery(fields.how), files },
+      ok.me.id,
+      'web',
+    );
+    return { report };
+  });
+
+  app.post(
+    '/api/events/:id/poll',
+    async (
+      req: FastifyRequest<{
+        Params: { id: string };
+        Body: { question: string; answers: string[]; hours: number; multi: boolean; who: string; how: string };
+      }>,
+      reply,
+    ) => {
+      const ok = managed(req, reply);
+      if (!ok) return;
+      const b = req.body ?? ({} as never);
+      const report = await actions.poll(
+        ok.e,
+        {
+          question: String(b.question ?? ''),
+          answers: Array.isArray(b.answers) ? b.answers.map(String) : [],
+          hours: Number(b.hours ?? 24),
+          multi: !!b.multi,
+          who: audience(b.who),
+          how: delivery(b.how),
+        },
+        ok.me.id,
+        'web',
+      );
+      return { report };
+    },
+  );
+
+  // Roles
+  app.post(
+    '/api/events/:id/roles',
+    async (req: FastifyRequest<{ Params: { id: string }; Body: { name: string; cap?: number | null; countsTowardGoing?: boolean } }>, reply) => {
+      const ok = managed(req, reply);
+      if (!ok) return;
+      const input = roleInput(req.body);
+      rsvp.roles.create(ok.e.id, { name: input.name!, cap: input.cap ?? null, countsTowardGoing: input.countsTowardGoing ?? true });
+      store.log(ok.e.id, `added the role ${input.name}`, 'web', ok.me.id);
+      await actions.refresh(ok.e);
+      return detail(ok.e, ok.me);
+    },
+  );
+
+  app.patch(
+    '/api/events/:id/roles/:roleId',
+    async (
+      req: FastifyRequest<{ Params: { id: string; roleId: string }; Body: { name?: string; cap?: number | null; countsTowardGoing?: boolean } }>,
+      reply,
+    ) => {
+      const ok = managed(req, reply);
+      if (!ok) return;
+      const role = rsvp.roles.get(Number(req.params.roleId));
+      if (!role || role.eventId !== ok.e.id) return reply.code(404).send({ error: 'No such role.' });
+      rsvp.roles.update(role.id, roleInput(req.body, true));
+      store.log(ok.e.id, `changed the role ${role.name}`, 'web', ok.me.id);
+      await actions.refresh(ok.e);
+      return detail(ok.e, ok.me);
+    },
+  );
+
+  app.delete('/api/events/:id/roles/:roleId', async (req: FastifyRequest<{ Params: { id: string; roleId: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const role = rsvp.roles.get(Number(req.params.roleId));
+    if (!role || role.eventId !== ok.e.id) return reply.code(404).send({ error: 'No such role.' });
+    rsvp.roles.delete(role.id);
+    store.log(ok.e.id, `removed the role ${role.name}`, 'web', ok.me.id);
+    await actions.refresh(ok.e);
+    return detail(ok.e, ok.me);
+  });
+
+  // Display names (mods)
+  app.post('/api/names', async (req: FastifyRequest<{ Body: { userId: string; name: string | null } }>, reply) => {
+    const me = requireMember(req, reply);
+    if (!me) return;
+    if (!me.isMod) return reply.code(403).send({ error: 'Only mods can change display names.' });
+    await actions.setName(String(req.body?.userId ?? ''), req.body?.name ?? null);
+    return { ok: true };
+  });
+
+  // ------------------------------------------------------------ the React app
+
+  if (existsSync(resolve(webRoot, 'index.html'))) {
+    await app.register(fastifyStatic, { root: webRoot, wildcard: false });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/auth/')) {
+        return reply.type('text/html').sendFile('index.html');
+      }
+      return reply.code(404).send({ error: 'Not found.' });
+    });
+  } else {
+    app.get('/', async (_req, reply) =>
+      reply.type('text/html').send('<p>The website isn’t built yet. Run <code>npm run build</code>, then restart.</p>'),
+    );
+  }
+
+  return app;
+}
+
+function audience(v: unknown): Audience {
+  return v === 'going+maybe' ? 'going+maybe' : 'going';
+}
+
+function delivery(v: unknown): Delivery {
+  return v === 'dm' ? 'dm' : 'forum';
+}
+
+function roleInput(b: { name?: string; cap?: number | null; countsTowardGoing?: boolean } | undefined, partial = false) {
+  const out: { name?: string; cap?: number | null; countsTowardGoing?: boolean } = {};
+  if (b?.name !== undefined || !partial) {
+    const name = String(b?.name ?? '').trim();
+    if (!name) throw new UserError('Give the role a name.');
+    if (name.length > 80) throw new UserError('Role names can be at most 80 characters.');
+    out.name = name;
+  }
+  if (b?.cap !== undefined) {
+    const cap = b.cap == null || (b.cap as unknown) === '' ? null : Number(b.cap);
+    if (cap != null && (!Number.isInteger(cap) || cap < 1)) throw new UserError('A role limit has to be a whole number, or empty.');
+    out.cap = cap;
+  }
+  if (b?.countsTowardGoing !== undefined) out.countsTowardGoing = !!b.countsTowardGoing;
+  return out;
+}

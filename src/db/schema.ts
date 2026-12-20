@@ -34,6 +34,10 @@ export const events = sqliteTable(
     /** Reminder flags for the current occurrence; reset when a recurring event rolls over. */
     reminderHourSent: integer('reminder_hour_sent', { mode: 'boolean' }).notNull().default(false),
     reminderStartSent: integer('reminder_start_sent', { mode: 'boolean' }).notNull().default(false),
+    /** Settings-page toggles. */
+    notifyHost: integer('notify_host', { mode: 'boolean' }).notNull().default(false),
+    rolesEnabled: integer('roles_enabled', { mode: 'boolean' }).notNull().default(false),
+    potluckEnabled: integer('potluck_enabled', { mode: 'boolean' }).notNull().default(false),
     quietImport: integer('quiet_import', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
   },
@@ -107,3 +111,34 @@ export const eventLog = sqliteTable('event_log', {
 
 export type EventRow = typeof events.$inferSelect;
 export type RsvpRow = typeof rsvps.$inferSelect;
+
+/**
+ * Host-defined jobs people can sign up for ("Setup (6:00)", "teardown"). Turning roles off on an event
+ * only hides them (events.roles_enabled); rows are kept so they come back when turned on again.
+ */
+export const eventRoles = sqliteTable('event_roles', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  eventId: integer('event_id')
+    .notNull()
+    .references(() => events.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  /** null = no limit */
+  cap: integer('cap'),
+  /** true: taking the role also signs you up as Going. false: tracked separately (e.g. "coming for part of it"). */
+  countsTowardGoing: integer('counts_toward_going', { mode: 'boolean' }).notNull().default(true),
+  position: integer('position').notNull().default(0),
+});
+
+export const roleSignups = sqliteTable(
+  'role_signups',
+  {
+    roleId: integer('role_id')
+      .notNull()
+      .references(() => eventRoles.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.roleId, t.userId] })],
+);
+
+export type EventRoleRow = typeof eventRoles.$inferSelect;

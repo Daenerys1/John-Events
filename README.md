@@ -32,6 +32,26 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
    ```
    The SQLite DB is created at `./data/events.sqlite` and migrated automatically.
 
+## Settings website (optional)
+
+The bot also serves a small site where hosts (and mods) log in with Discord and change their events:
+details, cap, repeat, signups open/closed, roles, roster, messages, polls, and a log.
+
+1. In the Developer Portal → your app → **OAuth2**: copy the **Client ID** and **Client Secret**, and under
+   **Redirects** add `<WEBSITE_URL>/auth/callback` (for local testing: `http://localhost:3000/auth/callback`).
+2. In `.env` set `WEBSITE_URL` (e.g. `http://localhost:3000`), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and
+   `SESSION_SECRET` (any random string of 32+ characters; in PowerShell:
+   `-join ((48..57)+(97..122) | Get-Random -Count 40 | % {[char]$_})`).
+3. Build the site once, then run the bot as usual:
+   ```sh
+   npm run build:web    # rebuild after pulling changes to web/
+   npm run dev
+   ```
+   Open `WEBSITE_URL`. If any of the four variables is missing the bot runs without the site.
+   With `WEBSITE_URL` set, #event-management also shows a **Settings →** link per event.
+
+Only members of your server can log in. Hosts see their own events; mods see everything.
+
 ## Windows notes
 
 - **"running scripts is disabled on this system"** in PowerShell: that's the execution policy blocking `npm.ps1`.
@@ -62,6 +82,8 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
   Make a short event (e.g. 15 min long) to see this sooner.
 - #event-management: Edit (try `When` = `7/11 8pm`), Repeat, Close signups, Cancel (with a message), and under
   More…: Announce, Add / remove people, Display names (mods only; e.g. show "Joel" instead of a username).
+- Website: open an event, flip **Roles** on and add e.g. "Setup (6:00)" with a cap. The Details card in Discord gets
+  a role picker. Try a Message (forum or DM) and a Poll (posts a native Discord poll in the forum post).
 - Recurring: create the event with Discord's repeat option, or press Repeat in #event-management. After each occurrence (archived as above) everyone but the
   host is cleared and the board shows the next date.
 
@@ -70,5 +92,6 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
 ```sh
 npm test            # unit tests
 npm run typecheck
+npm run dev:web     # live-reload the site on :5173 (run npm run dev alongside)
 npm run db:generate -- --name my_change   # after editing src/db/schema.ts
 ```
