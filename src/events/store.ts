@@ -14,6 +14,8 @@ export interface ScheduledEventInfo {
   endAt: number | null;
   hostId: string;
   status: EventStatus;
+  /** From Discord's own recurring-event rule. undefined = Discord has none, keep ours. */
+  repeat?: string | null;
 }
 
 /** Events with no end time count as over this long after they start. */
@@ -58,7 +60,7 @@ export class EventStore {
   create(info: ScheduledEventInfo, opts: { quiet?: boolean } = {}): EventRow {
     const row = this.db
       .insert(events)
-      .values({ ...info, cap: parseCap(info.description), quietImport: !!opts.quiet })
+      .values({ ...info, repeat: info.repeat ?? null, cap: parseCap(info.description), quietImport: !!opts.quiet })
       .returning()
       .get();
     this.db
@@ -75,6 +77,13 @@ export class EventStore {
   update(existing: EventRow, info: ScheduledEventInfo): { row: EventRow; capChanged: boolean } {
     const descChanged = existing.description !== info.description;
     const cap = descChanged ? parseCap(info.description) : existing.cap;
+    // Discord leaves un-started events "scheduled" after they pass. Don't let that undo our "finished".
+    const status =
+      (existing.status === 'finished' || existing.status === 'cancelled') && info.status === 'scheduled' && isOver(info)
+        ? existing.status
+        : info.status;
+    // A moved start time means a fresh occurrence: reminders go out again.
+    const moved = info.startAt !== existing.startAt;
     const row = this.db
       .update(events)
       .set({
@@ -83,8 +92,10 @@ export class EventStore {
         location: info.location,
         startAt: info.startAt,
         endAt: info.endAt,
-        status: info.status,
+        status,
         cap,
+        repeat: info.repeat === undefined ? existing.repeat : info.repeat,
+        ...(moved ? { reminderHourSent: false, reminderStartSent: false } : {}),
       })
       .where(eq(events.id, existing.id))
       .returning()
@@ -94,6 +105,28 @@ export class EventStore {
 
   setStatus(id: number, status: EventStatus): EventRow {
     return this.db.update(events).set({ status }).where(eq(events.id, id)).returning().get();
+  }
+
+  markReminder(id: number, kind: 'hour' | 'start') {
+    this.db
+      .update(events)
+      .set(kind === 'hour' ? { reminderHourSent: true } : { reminderStartSent: true })
+      .where(eq(events.id, id))
+      .run();
+  }
+
+  /** Moves a recurring event to its next occurrence and re-arms its reminders. */
+  rollTo(id: number, startAt: number, endAt: number | null): EventRow {
+    return this.db
+      .update(events)
+      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false })
+      .where(eq(events.id, id))
+      .returning()
+      .get();
+  }
+
+  log(eventId: number, action: string, via: string, actorId: string | null = null) {
+    this.db.insert(eventLog).values({ eventId, at: Date.now(), actorId, action, via }).run();
   }
 
   setForumThread(id: number, threadId: string): EventRow {

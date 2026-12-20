@@ -58,6 +58,30 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
         [P.ReadMessageHistory, 'Read Message History'],
       ],
     },
+    {
+      label: '#event-reminders',
+      envVar: 'REMINDERS_CHANNEL_ID',
+      id: config.remindersChannelId,
+      type: ChannelType.GuildText,
+      typeName: 'text channel',
+      optional: true,
+      perms: [
+        [P.ViewChannel, 'View Channel'],
+        [P.SendMessages, 'Send Messages'],
+      ],
+    },
+    {
+      label: '#past-events',
+      envVar: 'PAST_EVENTS_CHANNEL_ID',
+      id: config.pastEventsChannelId,
+      type: ChannelType.GuildText,
+      typeName: 'text channel',
+      optional: true,
+      perms: [
+        [P.ViewChannel, 'View Channel'],
+        [P.SendMessages, 'Send Messages'],
+      ],
+    },
   ];
 
   let ok = true;
@@ -71,7 +95,7 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
   const me = await guild.members.fetchMe();
 
   if (!me.permissions.has(P.ManageEvents)) {
-    lines.push('  ⚠️ Server: bot lacks Manage Events (needed later for editing/cancelling events)');
+    lines.push('  ⚠️ Server: bot lacks Manage Events (needed to move recurring events to their next date)');
   }
 
   for (const w of wants) {
