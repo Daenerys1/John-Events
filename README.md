@@ -25,6 +25,19 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
    ```
    The SQLite DB is created at `./data/events.sqlite` and migrated automatically.
 
+## Windows notes
+
+- **"running scripts is disabled on this system"** in PowerShell: that's the execution policy blocking `npm.ps1`.
+  Either call `npm.cmd` instead (`npm.cmd i`, `npm.cmd run dev`), use Command Prompt, or allow local scripts once:
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+- **Install scripts (npm 11.16+).** `package.json` has an `allowScripts` list that approves `better-sqlite3`
+  (downloads its prebuilt binary) and `esbuild`. If you installed before pulling that, run `npm rebuild better-sqlite3 esbuild`
+  (or delete `node_modules` and `npm i` again). Without it the bot fails at start with "Could not locate the bindings file".
+- If `better-sqlite3` has no prebuilt binary for your Node version it tries to compile, which needs the
+  "Desktop development with C++" workload from Visual Studio Build Tools. Using Node 22 LTS avoids that.
+- The two `@esbuild-kit` "deprecated" warnings come from `drizzle-kit` (the migration generator, dev only). They're harmless;
+  `overrides` in `package.json` pin them to the same patched esbuild everything else uses, so `npm audit` is clean.
+
 ## Try it
 
 - Create an event from the Events tab. It shows up on #events and in #new-events, with you as host (underlined).

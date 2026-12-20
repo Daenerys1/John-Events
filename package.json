@@ -35,11 +35,24 @@
     "drizzle-kit": "^0.31.11",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "esbuild": "^0.28.2"
   },
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=20"
+  },
+  "allowScripts": {
+    "better-sqlite3": true,
+    "esbuild": true
+  },
+  "overrides": {
+    "drizzle-kit": {
+      "esbuild": "$esbuild"
+    },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "$esbuild"
+    }
   }
 }
