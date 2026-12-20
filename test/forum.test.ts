@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DateTime } from 'luxon';
-import { forumThreadName, forumStarter } from '../src/discord/render.js';
+import { forumButtons, forumThreadName, forumStarter } from '../src/discord/render.js';
 import { forumTagFor } from '../src/discord/forum.js';
 import { openDb } from '../src/db/client.js';
 import { EventStore } from '../src/events/store.js';
@@ -42,6 +42,40 @@ describe('forum', () => {
     expect(text).toContain('**Host:** <@h>');
     expect(text).not.toMatch(/@everyone|@here/);
     expect(forumStarter(ctx, { ...base, status: 'cancelled' })).toContain('This event was cancelled');
+  });
+
+  it('starter lists Going / Maybe / Waitlist as mentions, with Join / Leave / Edit buttons', () => {
+    const db = openDb(':memory:');
+    const store = new EventStore(db);
+    const rsvp = new RsvpService(db);
+    const ctx = { rsvp, timezone: tz, guildId: '1' };
+    const e = store.create({ ...base, description: 'Limit: 2', endAt: null, status: 'scheduled' });
+    for (const u of ['h', 'a', 'w']) rsvp.join(e, { userId: u, displayName: u, source: 'button' });
+    rsvp.maybe(e, { userId: 'm', displayName: 'm', source: 'button' });
+    const text = forumStarter(ctx, rsvp.getEvent(e.id)!);
+    expect(text).toContain('**2 signed up** — full (2 places)');
+    expect(text).toMatch(/\*\*Going\*\*\n<@h>, <@a>/);
+    expect(text).toMatch(/\*\*Maybe\*\*\n<@m>/);
+    expect(text).toMatch(/\*\*Waitlist\*\*\n<@w>/);
+    const noCap = forumStarter(ctx, { ...rsvp.getEvent(e.id)!, cap: null });
+    expect(noCap).toContain('signed up** — no limit');
+    const ids = JSON.stringify(forumButtons(base).map((r) => r.toJSON()));
+    expect(ids).toContain('Join');
+    expect(ids).toContain('Leave');
+    expect(ids).toContain('mgmt:edit:1');
+    expect(forumButtons({ ...base, status: 'finished' })).toHaveLength(0);
+  });
+
+  it('starter stays under 2000 characters with a huge roster and never cuts a mention', () => {
+    const db = openDb(':memory:');
+    const store = new EventStore(db);
+    const rsvp = new RsvpService(db);
+    const e = store.create({ ...base, description: 'x'.repeat(900), endAt: null, status: 'scheduled' });
+    for (let i = 0; i < 300; i++) rsvp.join(e, { userId: `1234567890123456${i}`, displayName: `u${i}`, source: 'button' });
+    const text = forumStarter({ rsvp, timezone: tz, guildId: '1' }, { ...rsvp.getEvent(e.id)!, cap: null });
+    expect(text.length).toBeLessThanOrEqual(2000);
+    expect(text).toMatch(/\+\d+ more/);
+    expect(text).not.toMatch(/<@\d*$/m);
   });
 
   it('isFull follows the cap', () => {

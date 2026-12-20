@@ -8,7 +8,8 @@ import {
 import type { EventRow } from '../db/schema.js';
 import type { EventStore } from '../events/store.js';
 import { log } from '../util/log.js';
-import { forumStarter, forumThreadName, type RenderCtx } from './render.js';
+import { escapeMarkdown } from 'discord.js';
+import { forumButtons, forumStarter, forumThreadName, type RenderCtx } from './render.js';
 
 export type ForumTagName = 'open' | 'full' | 'finished' | 'cancelled';
 const TAG_NAMES: ForumTagName[] = ['open', 'full', 'finished', 'cancelled'];
@@ -73,7 +74,7 @@ export class Forum {
     const tag = this.tags.get(forumTagFor(event, full));
     const thread = await forum.threads.create({
       name: forumThreadName(event, full, this.ctx.timezone),
-      message: { content: forumStarter(this.ctx, event), allowedMentions: { parse: [] } },
+      message: { content: forumStarter(this.ctx, event), components: forumButtons(event), allowedMentions: { parse: [] } },
       appliedTags: tag ? [tag] : [],
     });
     const row = this.store.setForumThread(event.id, thread.id);
@@ -90,6 +91,18 @@ export class Forum {
       const thread = await this.thread(event.forumThreadId!);
       if (!thread) return;
       for (const id of userIds) await this.addMember(thread, id);
+    });
+  }
+
+  /** Someone left: say so in the post (no ping) and take them out of it, so they stop getting its notifications. */
+  left(event: EventRow, userId: string, name: string) {
+    if (!event.forumThreadId) return;
+    this.enqueue(event.id, async () => {
+      const thread = await this.thread(event.forumThreadId!);
+      if (!thread) return;
+      if (thread.archived) await thread.setArchived(false).catch(() => undefined);
+      await thread.send({ content: `👋 **${escapeMarkdown(name)}** left the event.`, allowedMentions: { parse: [] } });
+      await thread.members.remove(userId).catch((e) => log.warn(`Couldn't remove ${userId} from forum post ${thread.id}`, e));
     });
   }
 
@@ -115,8 +128,10 @@ export class Forum {
 
       const starter = await thread.fetchStarterMessage().catch(() => null);
       const content = forumStarter(this.ctx, fresh);
-      if (starter && starter.author.id === this.client.user?.id && starter.content !== content) {
-        await starter.edit({ content, allowedMentions: { parse: [] } });
+      const components = forumButtons(fresh);
+      const buttonsChanged = starter ? starter.components.length !== components.length : false;
+      if (starter && starter.author.id === this.client.user?.id && (starter.content !== content || buttonsChanged)) {
+        await starter.edit({ content, components, allowedMentions: { parse: [] } });
       }
     });
   }

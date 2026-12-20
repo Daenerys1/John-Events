@@ -231,18 +231,55 @@ export function forumThreadName(event: EventRow, full: boolean, timezone: string
 
 /** First message of the forum post. Mentions render but never ping (allowedMentions is empty). */
 export function forumStarter(ctx: RenderCtx, event: EventRow): string {
+  const roster = ctx.rsvp.roster(event);
   const when = event.endAt
     ? `${discordTs(event.startAt, 'F')} – ${discordTs(event.endAt, 't')}`
     : discordTs(event.startAt, 'F');
-  const lines = [`**${escapeMarkdown(event.title)}**`];
-  if (event.description) lines.push(event.description.slice(0, 1200));
+  const lines = [`## ${escapeMarkdown(event.title)}`];
+  if (event.description) lines.push(event.description.slice(0, 900));
   lines.push('', `🗓️ ${when}`);
   if (event.location) lines.push(`📍 ${event.location}`);
   lines.push(`**Host:** <@${event.hostId}>`);
-  if (event.status === 'cancelled') lines.push('', '❌ **This event was cancelled.**');
-  else if (event.status === 'finished') lines.push('', 'This event is over. Thanks for coming!');
-  else lines.push('', `Everyone Going gets added here. Sign up on the [Discord event](https://discord.com/events/${event.guildId}/${event.discordEventId}) or in #events.`);
+  if (event.discordEventId) lines.push(`[Open the Discord event](https://discord.com/events/${event.guildId}/${event.discordEventId})`);
+  if (event.status === 'cancelled') return [...lines, '', '❌ **This event was cancelled.**'].join('\n').slice(0, 2000);
+
+  const signed = roster.going.length;
+  const room =
+    event.cap == null ? 'no limit' : signed >= event.cap ? `full (${event.cap} places)` : `${event.cap - signed} of ${event.cap} places left`;
+  lines.push('', `**${signed} signed up** — ${room}`);
+  // Mentions (like the old bot) but never pings: posted and edited with allowedMentions { parse: [] }.
+  // Keep the whole message under Discord's 2000 chars without cutting a mention in half.
+  let budget = 1900 - lines.join('\n').length;
+  const list = (title: string, rows: Roster['going']) => {
+    if (!rows.length) return;
+    budget -= title.length + 8;
+    const shown: string[] = [];
+    for (const r of rows) {
+      const m = `<@${r.userId}>`;
+      if (budget - (m.length + 2) < 20) break;
+      budget -= m.length + 2;
+      shown.push(m);
+    }
+    const more = rows.length - shown.length;
+    lines.push('', `**${title}**`, (shown.join(', ') + (more ? ` +${more} more` : '')).trim());
+  };
+  list('Going', roster.going);
+  list('Maybe', roster.maybe);
+  list('Waitlist', roster.waitlist);
+  if (event.status === 'finished') lines.push('', 'This event is over. Thanks for coming!');
   return lines.join('\n').slice(0, 2000);
+}
+
+/** Join / Leave / Edit under the thread's first message (Edit = the #event-management form; host and mods only). */
+export function forumButtons(event: EventRow) {
+  if (event.status !== 'scheduled' && event.status !== 'active') return [];
+  return [
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(customId('join', event.id)).setLabel('Join').setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId(customId('leave', event.id)).setLabel('Leave').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(`mgmt:edit:${event.id}`).setLabel('Edit').setStyle(ButtonStyle.Secondary),
+    ),
+  ];
 }
 
 /** How many user mentions go in one reminder message (Discord allows 100 and 2000 chars). */

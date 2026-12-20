@@ -1,7 +1,7 @@
 import { escapeMarkdown, type MessageCreateOptions } from 'discord.js';
 import type { Config } from '../config.js';
 import type { EventRow, RsvpRow } from '../db/schema.js';
-import type { EventStore } from '../events/store.js';
+import { isLive, type EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import type { SheetsApi } from '../google/sheets.js';
 import { log } from '../util/log.js';
@@ -34,12 +34,27 @@ export interface Bridge {
   refreshAll(): Promise<void>;
   /** Send to a channel or thread; resolves the new message's ID. Throws if it can't. */
   send(channelId: string, payload: MessageCreateOptions): Promise<string | void>;
+  /** Makes a real Discord scheduled event (external, with a place) and imports it with `hostId` as host. */
+  createDiscordEvent(input: NewDiscordEvent, hostId: string, cap: number | null): Promise<EventRow>;
+  /** Marks the Discord event as ended (starting it first if needed). Discord's update then archives it. */
+  endDiscordEvent(event: EventRow): Promise<void>;
   /** Pin or unpin a message. Throws if it can't. */
   pin(channelId: string, messageId: string, pinned: boolean): Promise<void>;
   /** DM someone. Resolves false if their DMs are closed. */
   dm(userId: string, payload: MessageCreateOptions): Promise<boolean>;
   displayName(userId: string): Promise<string>;
 }
+
+export interface NewDiscordEvent {
+  name: string;
+  description: string;
+  location: string;
+  startAt: number;
+  endAt: number;
+}
+
+/** New events made from the panel last this long unless changed on Discord. */
+export const NEW_EVENT_HOURS = 2;
 
 export interface EditInput {
   title: string;
@@ -143,6 +158,51 @@ export class EventActions {
     const promoted = row.cap !== e.cap ? this.rsvp.promote(row) : [];
     await this.bridge.handleResult(row, { outcome: 'already', promoted, changed: true });
     return { row: this.rsvp.getEvent(e.id) ?? row };
+  }
+
+  /** True if this person hosts any event that hasn't finished (for the Advanced Settings button). */
+  hostsAnEvent(userId: string): boolean {
+    return this.store.open().some((e) => e.hostId === userId);
+  }
+
+  /** "Create an event" in #event-management: a real Discord event, hosted by whoever made it. */
+  async create(input: Omit<EditInput, 'startAt'> & { startAt: number }, hostId: string): Promise<EventRow> {
+    const title = input.title.trim();
+    if (!title) throw new UserError('The title can’t be empty.');
+    if (title.length > 100) throw new UserError('The title can be at most 100 characters.');
+    if (input.startAt < Date.now()) throw new UserError('That time is in the past.');
+    if (input.cap != null && (!Number.isInteger(input.cap) || input.cap < 1)) {
+      throw new UserError('Places has to be a whole number, or empty for no limit.');
+    }
+    try {
+      return await this.bridge.createDiscordEvent(
+        {
+          name: title,
+          description: input.description.trim().slice(0, 1000),
+          location: input.location.trim().slice(0, 100),
+          startAt: input.startAt,
+          endAt: input.startAt + NEW_EVENT_HOURS * 3_600_000,
+        },
+        hostId,
+        input.cap,
+      );
+    } catch (err) {
+      if (err instanceof UserError) throw err;
+      log.error('Creating a Discord event failed', err);
+      throw new UserError('Discord wouldn’t create the event. The bot needs the Create Events permission.');
+    }
+  }
+
+  /** "End" in #event-management: same as the host pressing End event on Discord (archived right away). */
+  async end(e: EventRow, actorId: string, via: Via): Promise<void> {
+    if (!isLive(e)) throw new UserError('It hasn’t started yet, so there’s nothing to end. Use Cancel to call it off.');
+    try {
+      await this.bridge.endDiscordEvent(e);
+    } catch (err) {
+      log.warn(`Couldn't end Discord event #${e.id}`, err);
+      throw new UserError('Discord wouldn’t end the event (the bot needs Manage Events).');
+    }
+    this.store.log(e.id, 'ended the event', via, actorId);
   }
 
   async setSignups(e: EventRow, open: boolean, actorId: string, via: Via): Promise<EventRow> {

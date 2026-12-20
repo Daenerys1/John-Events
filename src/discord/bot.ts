@@ -4,6 +4,7 @@ import {
   Events,
   GatewayIntentBits,
   GuildScheduledEventEntityType,
+  GuildScheduledEventPrivacyLevel,
   GuildScheduledEventStatus,
   MessageFlags,
   Partials,
@@ -30,7 +31,7 @@ import { Timers } from './timers.js';
 import { Management, isMod, managementPages } from './manage.js';
 import type { Directory, Member } from '../web/server.js';
 import { GoogleSheets } from '../google/sheets.js';
-import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit } from './actions.js';
+import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit, type NewDiscordEvent } from './actions.js';
 import { repeatFromDiscord } from '../events/recurrence.js';
 import { boardPages, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
 import { buttonReply, interestedDm, promotedDm } from './text.js';
@@ -93,6 +94,8 @@ export class EventBot {
         if (!pinned && msg.pinned) await msg.unpin();
       },
       dm: (userId, payload) => this.dm(userId, payload),
+      createDiscordEvent: (input, hostId, cap) => this.createDiscordEvent(input, hostId, cap),
+      endDiscordEvent: (e) => this.endDiscordEvent(e),
       displayName: async (userId) => {
         const user = await this.client.users.fetch(userId);
         return this.displayName(user);
@@ -352,6 +355,10 @@ export class EventBot {
     const toAdd = res.promoted.map((p) => p.userId);
     if (res.outcome === 'going' && userId) toAdd.push(userId);
     this.forum.addGoing(fresh, toAdd);
+    if (res.outcome === 'left' && res.changed && userId) {
+      const user = await this.client.users.fetch(userId).catch(() => null);
+      this.forum.left(fresh, userId, user ? await this.displayName(user) : 'Someone');
+    }
     await this.notifyPromoted(fresh, res.promoted);
     await this.notifyHost(fresh, res, userId);
     if (res.changed) await this.afterChange(fresh);
@@ -481,13 +488,52 @@ export class EventBot {
     });
   }
 
+  /** Events the bot is creating for someone: Discord's create event can arrive before our API call returns. */
+  private pendingCreates = new Map<string, { hostId: string; cap: number | null }>();
+  private static pendingKey = (name: string, startAt: number) => `${name}|${startAt}`;
+
+  private async createDiscordEvent(input: NewDiscordEvent, hostId: string, cap: number | null): Promise<EventRow> {
+    const g = await this.guild();
+    const key = EventBot.pendingKey(input.name, input.startAt);
+    this.pendingCreates.set(key, { hostId, cap });
+    try {
+      const d = await g.scheduledEvents.create({
+        name: input.name,
+        description: input.description || undefined,
+        scheduledStartTime: input.startAt,
+        scheduledEndTime: input.endAt,
+        privacyLevel: GuildScheduledEventPrivacyLevel.GuildOnly,
+        entityType: GuildScheduledEventEntityType.External,
+        entityMetadata: { location: input.location || 'TBD' },
+      });
+      await this.onEventCreate(d);
+      return this.rsvp.getEventByDiscordId(d.id)!;
+    } finally {
+      this.pendingCreates.delete(key);
+    }
+  }
+
+  private async endDiscordEvent(e: EventRow) {
+    const g = await this.guild();
+    const d = await g.scheduledEvents.fetch(e.discordEventId);
+    if (d.status === GuildScheduledEventStatus.Scheduled) await d.setStatus(GuildScheduledEventStatus.Active);
+    await d.setStatus(GuildScheduledEventStatus.Completed);
+  }
+
   private async guild(): Promise<Guild> {
     return this.client.guilds.fetch(this.config.guildId);
   }
 
   /** Adds the event to the DB with the host as Going. */
   private async importEvent(e: GuildScheduledEvent, quiet = false): Promise<EventRow> {
-    const row = this.store.create(toInfo(e), { quiet });
+    const info = toInfo(e);
+    // Made by the bot from "Create an event": the person who filled in the form is the host.
+    const pending = e.creatorId === this.client.user?.id ? this.pendingCreates.get(EventBot.pendingKey(info.title, info.startAt)) : undefined;
+    if (pending) info.hostId = pending.hostId;
+    let row = this.store.create(info, { quiet });
+    if (pending && pending.cap != null) {
+      row = this.store.applyEdit(row, { title: row.title, description: row.description, location: row.location, startAt: row.startAt, endAt: row.endAt, cap: pending.cap });
+    }
     const host = await this.client.users.fetch(row.hostId).catch(() => null);
     this.rsvp.join(row, {
       userId: row.hostId,
