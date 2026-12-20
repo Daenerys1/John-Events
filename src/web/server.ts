@@ -297,7 +297,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       const start = DateTime.fromISO(String(b.when ?? ''), { zone: tz });
       if (!start.isValid) throw new UserError('Pick a date and time.');
       const cap = b.cap == null || (b.cap as unknown) === '' ? null : Number(b.cap);
-      const { row, warning } = await actions.edit(
+      const { row } = await actions.edit(
         ok.e,
         {
           title: String(b.title ?? ''),
@@ -313,7 +313,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       if (b.repeat !== undefined && (b.repeat || null) !== (row.repeat || null)) {
         fresh = await actions.setRepeat(row, b.repeat || null, ok.me.id, 'web');
       }
-      return { ...(await detail(fresh, ok.me)), warning };
+      return { ...(await detail(fresh, ok.me)) };
     },
   );
 
@@ -432,12 +432,19 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
   );
 
   // Roles
+  /** A role can't hold more people than the event has places. */
+  const checkRoleCap = (e: EventRow, cap: number | null | undefined) => {
+    if (cap != null && e.cap != null && cap > e.cap) {
+      throw new UserError(`A role can have at most ${e.cap} people, since the event has ${e.cap} places.`);
+    }
+  };
   app.post(
     '/api/events/:id/roles',
     async (req: FastifyRequest<{ Params: { id: string }; Body: { name: string; cap?: number | null; countsTowardGoing?: boolean } }>, reply) => {
       const ok = managed(req, reply);
       if (!ok) return;
       const input = roleInput(req.body);
+      checkRoleCap(ok.e, input.cap);
       rsvp.roles.create(ok.e.id, { name: input.name!, cap: input.cap ?? null, countsTowardGoing: input.countsTowardGoing ?? true });
       store.log(ok.e.id, `added the role ${input.name}`, 'web', ok.me.id);
       await actions.refresh(ok.e);
@@ -455,7 +462,9 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       if (!ok) return;
       const role = rsvp.roles.get(Number(req.params.roleId));
       if (!role || role.eventId !== ok.e.id) return reply.code(404).send({ error: 'No such role.' });
-      rsvp.roles.update(role.id, roleInput(req.body, true));
+      const input = roleInput(req.body, true);
+      checkRoleCap(ok.e, input.cap);
+      rsvp.roles.update(role.id, input);
       store.log(ok.e.id, `changed the role ${role.name}`, 'web', ok.me.id);
       await actions.refresh(ok.e);
       return detail(ok.e, ok.me);

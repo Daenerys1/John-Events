@@ -29,7 +29,7 @@ import { startupChecks } from './checks.js';
 import { Timers } from './timers.js';
 import { Management, isMod, managementPages } from './manage.js';
 import type { Directory, Member } from '../web/server.js';
-import { EventActions, type DiscordEdit } from './actions.js';
+import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit } from './actions.js';
 import { repeatFromDiscord } from '../events/recurrence.js';
 import { boardPages, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
 import { buttonReply, interestedDm, promotedDm } from './text.js';
@@ -447,10 +447,12 @@ export class EventBot {
       else if (d.status === GuildScheduledEventStatus.Active) await d.setStatus(GuildScheduledEventStatus.Completed);
       return;
     }
+    const movesStart = change.startAt !== undefined && change.startAt !== d.scheduledStartTimestamp;
+    if (movesStart && d.status !== GuildScheduledEventStatus.Scheduled) throw new UserError(STARTED_TIME_LOCKED);
     await d.edit({
       ...(change.name !== undefined ? { name: change.name } : {}),
       ...(change.description !== undefined ? { description: change.description } : {}),
-      ...(change.startAt !== undefined ? { scheduledStartTime: change.startAt } : {}),
+      ...(movesStart ? { scheduledStartTime: change.startAt } : {}),
       ...(change.endAt != null ? { scheduledEndTime: change.endAt } : {}),
       ...(change.location !== undefined && d.entityType === GuildScheduledEventEntityType.External
         ? { entityMetadata: { location: change.location || 'TBD' } }

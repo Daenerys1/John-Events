@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { openDb } from '../src/db/client.js';
 import { EventStore } from '../src/events/store.js';
 import { RsvpService } from '../src/rsvp/service.js';
-import { EventActions } from '../src/discord/actions.js';
+import { EventActions, UserError } from '../src/discord/actions.js';
 import { buildServer, type Member } from '../src/web/server.js';
 import { makeSession, readSession, SESSION_COOKIE } from '../src/web/session.js';
 import type { Config } from '../src/config.js';
@@ -172,6 +172,58 @@ describe('API', () => {
       payload: { question: 'Pizza?', answers: ['yes', 'no'], hours: 24, multi: true, who: 'going', how: 'dm' },
     });
     expect(r.json().report).toMatchObject({ where: 'DMs', tagged: 1, failed: 0 });
+  });
+
+  it('a started event keeps its time; other edits still work', async () => {
+    ctx.store.setStatus(ctx.e.id, 'active');
+    const base = { description: '', location: 'Glass Die', cap: null };
+    let r = await ctx.app.inject({
+      method: 'PATCH', url: `/api/events/${ctx.e.id}`, headers: as(HOST),
+      payload: { ...base, title: 'Board games', when: '2030-07-11T20:00' },
+    });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error).toMatch(/already started/);
+    expect(ctx.bridge.editDiscordEvent).not.toHaveBeenCalled();
+    const whenInput = (await ctx.app.inject({ url: `/api/events/${ctx.e.id}`, headers: as(HOST) })).json().event.whenInput;
+    r = await ctx.app.inject({
+      method: 'PATCH', url: `/api/events/${ctx.e.id}`, headers: as(HOST),
+      payload: { ...base, title: 'Board games 2', when: whenInput },
+    });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().event.title).toBe('Board games 2');
+  });
+
+  it('if Discord refuses the edit, nothing changes here either', async () => {
+    const before = ctx.rsvp.getEvent(ctx.e.id)!;
+    for (const err of [new Error('Missing Permissions'), new UserError('This event has already started')]) {
+      ctx.bridge.editDiscordEvent.mockRejectedValueOnce(err);
+      const r = await ctx.app.inject({
+        method: 'PATCH', url: `/api/events/${ctx.e.id}`, headers: as(HOST),
+        payload: { title: 'Moved', description: '', location: 'Glass Die', when: '2030-07-11T20:00', cap: null },
+      });
+      expect(r.statusCode).toBe(400);
+      expect(ctx.rsvp.getEvent(ctx.e.id)).toMatchObject({ title: before.title, startAt: before.startAt });
+    }
+    expect(ctx.bridge.handleResult).not.toHaveBeenCalled();
+  });
+
+  it('a role can not hold more people than the event has places', async () => {
+    ctx.store.applyEdit(ctx.e, { title: ctx.e.title, description: '', location: 'Glass Die', startAt: ctx.e.startAt, endAt: ctx.e.endAt, cap: 5 });
+    let r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Setup', cap: 6 } });
+    expect(r.statusCode).toBe(400);
+    expect(r.json().error).toMatch(/at most 5/);
+    r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Setup', cap: 5 } });
+    const id = r.json().roles[0].id;
+    r = await ctx.app.inject({ method: 'PATCH', url: `/api/events/${ctx.e.id}/roles/${id}`, headers: as(HOST), payload: { cap: 9 } });
+    expect(r.statusCode).toBe(400);
+  });
+
+  it('DMs need someone to send to; the forum post works with nobody', async () => {
+    ctx.rsvp.leave(ctx.e, { userId: HOST, source: 'button' });
+    let r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/message`, headers: as(HOST), payload: { text: 'hi', who: 'going', how: 'dm' } });
+    expect(r.statusCode).toBe(400);
+    r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/message`, headers: as(HOST), payload: { text: 'hi', who: 'going', how: 'forum' } });
+    expect(r.json().report).toMatchObject({ tagged: 0 });
   });
 
   it('cancel', async () => {

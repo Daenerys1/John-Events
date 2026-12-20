@@ -354,13 +354,13 @@ export class Management {
       cap = parseCap(description);
     }
     await i.deferReply({ flags: MessageFlags.Ephemeral });
-    const { row, warning } = await this.actions.edit(
+    const { row } = await this.actions.edit(
       e,
       { title: i.fields.getTextInputValue('title'), description, location: i.fields.getTextInputValue('where'), startAt, cap },
       i.user.id,
       'discord',
     );
-    await i.editReply(`Saved ${b(row.title)}.${warning ? `\n⚠️ ${warning}` : ''}`);
+    await i.editReply(`Saved ${b(row.title)}.`);
   }
 
   private async submitCancel(i: ModalSubmitInteraction<'cached'>, e: EventRow) {

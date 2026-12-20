@@ -79,6 +79,9 @@ export interface SendReport {
  * Everything a host or mod can do to an event, shared by the #event-management panel and the website,
  * so both behave the same and both write the same log lines.
  */
+export const STARTED_TIME_LOCKED =
+  'This event has already started, so Discord won’t let its time change. You can still edit the title, where, places and about.';
+
 export class EventActions {
   constructor(
     private readonly config: Config,
@@ -87,41 +90,53 @@ export class EventActions {
     private readonly bridge: Bridge,
   ) {}
 
-  async edit(e: EventRow, input: EditInput, actorId: string, via: Via): Promise<{ row: EventRow; warning?: string }> {
+  async edit(e: EventRow, input: EditInput, actorId: string, via: Via): Promise<{ row: EventRow }> {
     const title = input.title.trim();
     if (!title) throw new UserError('The title can’t be empty.');
     if (title.length > 100) throw new UserError('The title can be at most 100 characters.');
-    if (input.startAt < Date.now()) throw new UserError('That time is in the past.');
+    // Forms work in whole minutes, so a start within the same minute counts as unchanged.
+    const startAt = Math.abs(input.startAt - e.startAt) < 60_000 ? e.startAt : input.startAt;
+    if (startAt !== e.startAt && startAt < Date.now()) throw new UserError('That time is in the past.');
     if (input.cap != null && (!Number.isInteger(input.cap) || input.cap < 1)) {
       throw new UserError('Places has to be a whole number, or empty for no limit.');
     }
-    const endAt = e.endAt != null ? input.startAt + (e.endAt - e.startAt) : null;
-    const row = this.store.applyEdit(e, {
+    const endAt = e.endAt != null ? startAt + (e.endAt - e.startAt) : null;
+    const next = {
       title,
       description: input.description.trim().slice(0, 1000),
       location: input.location.trim().slice(0, 100),
-      startAt: input.startAt,
+      startAt,
       endAt,
       cap: input.cap,
-    });
-    this.store.log(e.id, describeEdit(e, row), via, actorId);
+    };
+    if (next.startAt !== e.startAt && e.status === 'active') throw new UserError(STARTED_TIME_LOCKED);
 
-    let warning: string | undefined;
-    try {
-      await this.bridge.editDiscordEvent(row, {
-        name: row.title,
-        description: row.description,
-        location: row.location,
-        startAt: row.startAt,
-        endAt: row.endAt,
-      });
-    } catch (err) {
-      log.warn(`Couldn't update the Discord event for #${e.id}`, err);
-      warning = 'The Discord event itself couldn’t be updated (the bot needs Manage Events).';
+    // Discord first, and only save if Discord took it, so our posts never show a time or title the event doesn't have.
+    const discordChanged =
+      next.title !== e.title ||
+      next.description !== (e.description ?? '') ||
+      next.location !== (e.location ?? '') ||
+      next.startAt !== e.startAt;
+    if (discordChanged) {
+      try {
+        await this.bridge.editDiscordEvent(e, {
+          name: next.title,
+          description: next.description,
+          location: next.location,
+          startAt: next.startAt,
+          endAt: next.endAt,
+        });
+      } catch (err) {
+        if (err instanceof UserError) throw err;
+        log.warn(`Couldn't update the Discord event for #${e.id}`, err);
+        throw new UserError('Nothing was changed: Discord refused to update the event. Check the bot has Manage Events, then try again.');
+      }
     }
+    const row = this.store.applyEdit(e, next);
+    this.store.log(e.id, describeEdit(e, row), via, actorId);
     const promoted = row.cap !== e.cap ? this.rsvp.promote(row) : [];
     await this.bridge.handleResult(row, { outcome: 'already', promoted, changed: true });
-    return { row: this.rsvp.getEvent(e.id) ?? row, warning };
+    return { row: this.rsvp.getEvent(e.id) ?? row };
   }
 
   async setSignups(e: EventRow, open: boolean, actorId: string, via: Via): Promise<EventRow> {
@@ -187,6 +202,7 @@ export class EventActions {
     if (files.reduce((n, f) => n + f.data.length, 0) > LIMITS.imageBytes) throw new UserError('Images can be 8 MB in total.');
 
     const ids = this.audience(e, input.who);
+    if (input.how === 'dm' && ids.length === 0) throw new UserError('Nobody is signed up yet, so there’s no one to DM.');
     const head = `📣 **${escapeMarkdown(e.title)}** — from <@${actorId}>\n${text}`;
     const extra: MessageCreateOptions = files.length ? { files: files.map((f) => ({ attachment: f.data, name: f.name })) } : {};
     const report =
@@ -209,6 +225,7 @@ export class EventActions {
     if (!(hours >= 1 && hours <= LIMITS.pollMaxHours)) throw new UserError(`Polls can stay open 1 to ${LIMITS.pollMaxHours} hours.`);
 
     const ids = this.audience(e, input.who);
+    if (input.how === 'dm' && ids.length === 0) throw new UserError('Nobody is signed up yet, so there’s no one to DM.');
     const poll: MessageCreateOptions = {
       poll: {
         question: { text: question },
