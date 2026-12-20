@@ -47,6 +47,8 @@ export type MgmtAction =
   | 'announce'
   | 'people'
   | 'names'
+  | 'skip'
+  | 'skip-submit'
   | 'edit-submit'
   | 'repeat-submit'
   | 'cancel-submit'
@@ -302,6 +304,9 @@ export class Management {
             new ActionRowBuilder<ButtonBuilder>().addComponents(
               new ButtonBuilder().setCustomId(mgmtId('announce', e.id)).setLabel('Announce').setEmoji('📣').setStyle(ButtonStyle.Primary),
               new ButtonBuilder().setCustomId(mgmtId('people', e.id)).setLabel('Add / remove people').setStyle(ButtonStyle.Secondary),
+              ...(e.repeat
+                ? [new ButtonBuilder().setCustomId(mgmtId('skip', e.id)).setLabel('Skip a date').setEmoji('📅').setStyle(ButtonStyle.Secondary)]
+                : []),
               ...(mod
                 ? [new ButtonBuilder().setCustomId(mgmtId('names', e.id)).setLabel('Display names').setStyle(ButtonStyle.Secondary)]
                 : []),
@@ -315,6 +320,9 @@ export class Management {
         return i.showModal(this.peopleModal(e));
       case 'names':
         return i.showModal(this.namesModal(e));
+      case 'skip':
+        if (!e.repeat) return this.say(i, `${b(e.title)} doesn't repeat, so there's no date to skip. Use Cancel instead.`);
+        return i.showModal(this.skipModal(e));
     }
   }
 
@@ -362,6 +370,26 @@ export class Management {
                 opt('Every 2 weeks', 'biweekly'),
                 opt('Monthly', 'monthly'),
               ),
+          ),
+      );
+  }
+
+  private skipModal(e: EventRow) {
+    const tz = this.ctx.timezone;
+    const options = this.actions.datesFor(e, 10).map((d) =>
+      d.skipped
+        ? { label: `Bring back ${boardDate(d.startAt, tz)} (skipped)`, value: `unskip:${d.date}` }
+        : { label: `Skip ${boardDate(d.startAt, tz)}`, value: `skip:${d.date}` },
+    );
+    return new ModalBuilder()
+      .setCustomId(mgmtId('skip-submit', e.id))
+      .setTitle('Skip a date')
+      .addLabelComponents(
+        new LabelBuilder()
+          .setLabel('Dates')
+          .setDescription('Skipping the next date moves the event to the one after. Everyone stays signed up.')
+          .setStringSelectMenuComponent(
+            new StringSelectMenuBuilder().setCustomId('dates').setMinValues(1).setMaxValues(options.length).addOptions(options),
           ),
       );
   }
@@ -449,6 +477,19 @@ export class Management {
         return this.submitAnnounce(i, e);
       case 'people-submit':
         return this.submitPeople(i, e);
+      case 'skip-submit': {
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const picks = [...i.fields.getStringSelectValues('dates')];
+        // Bring-backs first, then skips, so the event lands on the right date.
+        picks.sort((a, b) => Number(b.startsWith('unskip')) - Number(a.startsWith('unskip')));
+        let row = e;
+        for (const v of picks) {
+          const [kind, date] = v.split(':');
+          row = await this.actions.skipDate(this.rsvp.getEvent(e.id) ?? row, date, kind === 'skip', i.user.id, 'discord');
+        }
+        const next = this.rsvp.getEvent(e.id) ?? row;
+        return i.editReply(`Done. The next ${b(next.title)} is **${boardDate(next.startAt, this.ctx.timezone)}**.`);
+      }
       case 'names-submit': {
         const user = i.fields.getSelectedUsers('user', true).first()!;
         const name = i.fields.getTextInputValue('name').trim();

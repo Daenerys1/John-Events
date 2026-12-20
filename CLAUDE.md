@@ -158,6 +158,18 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
    cancelled ones (dimmed / struck), plus future dates of repeating events (dashed, no counts; same wall-clock time as
    the rollover). Your Going is highlighted. Click → details with Open in Discord, Forum post, Potluck sheet, and
    Settings for host/mods. Signing up stays in Discord. Phones get a day-by-day list instead of the grid.
+9. ✅ Calendar sync + skip a date:
+   - **Sync** (`src/events/ics.ts`, `/feed/<userId>/<token>/mine.ics|all.ics`): private iCalendar feed per member,
+     token = HMAC of SESSION_SECRET (`feedToken` in `src/web/session.ts`), person must still be in the server. mine =
+     events they're Going to (current date) or host (all dates); all = every event. 30 days back to 180 ahead, skipped
+     dates left out, cancelled ones marked CANCELLED, UTC times. Calendar page → "📲 Sync to my calendar" (Google
+     subscribe link, Apple webcal link, copy link). Details card has an "Add to Google Calendar" link (`googleAddLink`,
+     under Discord's 512-char URL limit) and "🗓️ Calendar & sync".
+   - **Skip** (`event_skips` table, by local date YYYY-MM-DD; `EventActions.skipDate`): #event-management More… →
+     📅 Skip a date (multi-select of the next 10 dates, also brings skipped ones back), and "Coming dates" on the
+     website. Skipping the current date moves the Discord event to the next kept date right away (signups stay, note
+     in the forum post, reminders re-armed); bringing back an earlier date moves it back. Rollover jumps over skips
+     (`nextKeptOccurrence`). Refused for events that use Discord's own repeat rule (cancel that date on Discord).
 
 ## Hosting
 

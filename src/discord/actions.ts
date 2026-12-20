@@ -5,7 +5,8 @@ import { isLive, type EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import type { SheetsApi } from '../google/sheets.js';
 import { log } from '../util/log.js';
-import { shortDate } from '../util/time.js';
+import { boardDate, shortDate } from '../util/time.js';
+import { localDate, nextKeptOccurrence, upcomingDates, type Repeat } from '../events/recurrence.js';
 import { MENTIONS_PER_MESSAGE, withMentions } from './render.js';
 
 /** A problem the person can fix (shown to them as is). */
@@ -219,6 +220,69 @@ export class EventActions {
     }
     const row = this.store.setRepeat(e.id, repeat);
     this.store.log(e.id, `changed repeats: ${e.repeat ?? 'does not repeat'} → ${repeat ?? 'does not repeat'}`, via, actorId);
+    await this.bridge.afterChange(row);
+    return row;
+  }
+
+  /** The next dates of a repeating event, for the skip pickers (panel + website). */
+  datesFor(e: EventRow, count = 8) {
+    if (!e.repeat) return [];
+    return upcomingDates(e.startAt, e.repeat as Repeat, this.config.timezone, this.store.skipsFor(e.id), count);
+  }
+
+  /**
+   * Skip one date of a repeating event, or bring it back. Skipping the date it's on now moves the event to the next
+   * kept date right away (signups stay); bringing back an earlier date moves it back.
+   */
+  async skipDate(e: EventRow, date: string, skip: boolean, actorId: string, via: Via): Promise<EventRow> {
+    if (!e.repeat) throw new UserError('Only repeating events have dates to skip. Turn on Repeat first.');
+    if (e.status !== 'scheduled' && e.status !== 'active') throw new UserError('This event is over.');
+    if (await this.bridge.discordRecurs(e)) {
+      throw new UserError('This event repeats using Discord’s own repeat setting. To skip a date, open it on Discord and cancel just that date.');
+    }
+    const tz = this.config.timezone;
+    const skips = this.store.skipsFor(e.id);
+    const d = upcomingDates(e.startAt, e.repeat as Repeat, tz, skips, 60).find((x) => x.date === date);
+    if (!d) throw new UserError('That isn’t one of the coming dates of this event.');
+    if (d.skipped === skip) return e;
+    const current = localDate(e.startAt, tz);
+    const length = e.endAt != null ? e.endAt - e.startAt : null;
+
+    // Moves the Discord event first, and only saves if Discord took it.
+    const move = async (startAt: number) => {
+      const endAt = length != null ? startAt + length : null;
+      try {
+        await this.bridge.editDiscordEvent(e, { startAt, endAt });
+      } catch (err) {
+        if (err instanceof UserError) throw err;
+        log.warn(`Couldn't move Discord event #${e.id}`, err);
+        throw new UserError('Nothing was changed: Discord refused to move the event. Check the bot has Manage Events.');
+      }
+      return this.store.rollTo(e.id, startAt, endAt);
+    };
+
+    let row = e;
+    if (skip) {
+      if (date === current) {
+        if (e.status === 'active' || isLive(e)) throw new UserError('That date is happening right now. Use End instead.');
+        const after = Math.max(Date.now(), e.startAt);
+        row = await move(nextKeptOccurrence(e.startAt, e.repeat as Repeat, tz, new Set([...skips, date]), after));
+      }
+      this.store.setSkip(e.id, date, true);
+      this.store.log(e.id, `skipped ${boardDate(d.startAt, tz)}`, via, actorId);
+      if (date === current && e.forumThreadId) {
+        await this.bridge
+          .send(e.forumThreadId, {
+            content: `📅 Skipping ${boardDate(d.startAt, tz)}. The next one is **${boardDate(row.startAt, tz)}**. You're still signed up.`,
+            allowedMentions: { parse: [] },
+          })
+          .catch((err) => log.warn(`Couldn't post the skip note for #${e.id}`, err));
+      }
+    } else {
+      if (date < current && d.startAt > Date.now() && e.status === 'scheduled') row = await move(d.startAt);
+      this.store.setSkip(e.id, date, false);
+      this.store.log(e.id, `brought back ${boardDate(d.startAt, tz)}`, via, actorId);
+    }
     await this.bridge.afterChange(row);
     return row;
   }

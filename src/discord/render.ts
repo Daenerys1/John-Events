@@ -1,3 +1,4 @@
+import { googleAddLink } from '../events/ics.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -203,14 +204,32 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
       ),
     );
   }
-  if (links.websiteUrl) {
-    const row = new ActionRowBuilder<ButtonBuilder>();
-    if (links.canManage) {
-      row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('⚙️ Settings').setURL(`${links.websiteUrl}/events/${event.id}`));
-    }
-    row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('🗓️ Calendar').setURL(`${links.websiteUrl}/calendar`));
-    card.addActionRowComponents(row);
+  const row = new ActionRowBuilder<ButtonBuilder>();
+  if (links.websiteUrl && links.canManage) {
+    row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('⚙️ Settings').setURL(`${links.websiteUrl}/events/${event.id}`));
   }
+  if (event.status === 'scheduled' || event.status === 'active') {
+    row.addComponents(
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel('Add to Google Calendar')
+        .setURL(
+          googleAddLink({
+            title: event.title,
+            startAt: event.startAt,
+            endAt: event.endAt,
+            description: event.description,
+            location: event.location,
+            url: `https://discord.com/events/${event.guildId}/${event.discordEventId}`,
+          }),
+        ),
+    );
+  }
+  // The website's calendar page has the "Sync to my calendar" links (Google / Apple subscribe).
+  if (links.websiteUrl) {
+    row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('🗓️ Calendar & sync').setURL(`${links.websiteUrl}/calendar`));
+  }
+  if (row.components.length) card.addActionRowComponents(row);
   return card;
 }
 

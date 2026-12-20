@@ -247,3 +247,45 @@ describe('API', () => {
     expect((await ctx.app.inject({ method: 'POST', url: '/api/names', headers: as(MOD), payload: { userId: RANDO, name: 'R' } })).statusCode).toBe(200);
   });
 });
+
+describe('calendar feeds and skipping', () => {
+  it('private feed: token checked, mine vs all, members only', async () => {
+    const other = ctx.store.create({
+      discordEventId: 'd2', guildId: 'g', title: 'Hike', description: 'Bring water', location: 'Peak',
+      startAt: Date.now() + 2 * 86_400_000, endAt: null, hostId: MOD, status: 'scheduled',
+    });
+    expect(other.id).toBeGreaterThan(0);
+    const feeds = (await ctx.app.inject({ url: '/api/feeds', headers: as(RANDO) })).json() as { mine: string; all: string };
+    expect(feeds.mine).toMatch(new RegExp(`^http://localhost:3000/feed/${RANDO}/[\\w-]{32}/mine\\.ics$`));
+    const path = (u: string) => u.replace('http://localhost:3000', '');
+    const mine = await ctx.app.inject({ url: path(feeds.mine) });
+    expect(mine.statusCode).toBe(200);
+    expect(mine.headers['content-type']).toContain('text/calendar');
+    expect(mine.body).not.toContain('SUMMARY:');
+    const all = await ctx.app.inject({ url: path(feeds.all) });
+    expect(all.body).toContain('SUMMARY:Board games');
+    expect(all.body).toContain('SUMMARY:Hike');
+    const hostFeed = (await ctx.app.inject({ url: '/api/feeds', headers: as(HOST) })).json() as { mine: string };
+    const hostMine = await ctx.app.inject({ url: path(hostFeed.mine) });
+    expect(hostMine.body).toContain('SUMMARY:Board games');
+    expect(hostMine.body).not.toContain('SUMMARY:Hike');
+    // Someone else's token, or a stranger, gets nothing.
+    expect((await ctx.app.inject({ url: path(feeds.all).replace(RANDO, HOST) })).statusCode).toBe(404);
+    const stranger = path(feeds.all).replace(RANDO, '999999999999999999');
+    expect((await ctx.app.inject({ url: stranger })).statusCode).toBe(404);
+  });
+
+  it('skip and bring back a date from the settings page', async () => {
+    ctx.store.setRepeat(ctx.e.id, 'weekly');
+    const d = (await ctx.app.inject({ url: `/api/events/${ctx.e.id}`, headers: as(HOST) })).json();
+    expect(d.event.dates.length).toBe(8);
+    const second = d.event.dates[1].date;
+    const res = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/skip`, headers: as(HOST), payload: { date: second, skip: true } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().event.dates[1].skipped).toBe(true);
+    const nope = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/skip`, headers: as(RANDO), payload: { date: second, skip: false } });
+    expect(nope.statusCode).toBe(403);
+    const back = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/skip`, headers: as(HOST), payload: { date: second, skip: false } });
+    expect(back.json().event.dates[1].skipped).toBe(false);
+  });
+});

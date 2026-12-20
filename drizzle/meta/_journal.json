@@ -43,6 +43,13 @@
       "when": 1797800709473,
       "tag": "0005_live_notice",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797810693874,
+      "tag": "0006_event_skips",
+      "breakpoints": true
     }
   ]
 }

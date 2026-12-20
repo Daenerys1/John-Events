@@ -134,3 +134,10 @@ label.inline { display: inline-flex; flex-direction: row; gap: 0.3rem; align-ite
   .agenda-list .chip { font-size: 0.9rem; padding: 0.35rem 0.5rem; white-space: normal; }
   .topbar { flex-wrap: wrap; gap: 0.5rem; }
 }
+
+/* coming dates of a repeating event */
+.dates { list-style: none; padding: 0; margin: 0.5rem 0 0; }
+.dates li { display: flex; justify-content: space-between; align-items: center; padding: 0.35rem 0; border-top: 1px solid var(--line, #2a2d34); }
+.dates li:first-child { border-top: 0; }
+.dates li.skipped { opacity: 0.6; }
+.feed-url { width: 100%; font-family: monospace; font-size: 0.8rem; margin-top: 0.5rem; }

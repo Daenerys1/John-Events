@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, lt, notInArray, or } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { eventLog, events, type EventRow, type EventStatus } from '../db/schema.js';
+import { eventLog, events, eventSkips, type EventRow, type EventStatus } from '../db/schema.js';
 import { parseCap } from './cap.js';
 
 /** The fields we copy from a Discord scheduled event. */
@@ -189,6 +189,26 @@ export class EventStore {
       .where(eq(events.id, id))
       .returning()
       .get();
+  }
+
+  /** Skipped dates (YYYY-MM-DD) of a repeating event. */
+  skipsFor(eventId: number): Set<string> {
+    return new Set(this.db.select({ date: eventSkips.date }).from(eventSkips).where(eq(eventSkips.eventId, eventId)).all().map((r) => r.date));
+  }
+
+  /** Skips for many events at once (calendar, feeds). */
+  allSkips(): Map<number, Set<string>> {
+    const out = new Map<number, Set<string>>();
+    for (const r of this.db.select().from(eventSkips).all()) {
+      if (!out.has(r.eventId)) out.set(r.eventId, new Set());
+      out.get(r.eventId)!.add(r.date);
+    }
+    return out;
+  }
+
+  setSkip(eventId: number, date: string, skipped: boolean) {
+    if (skipped) this.db.insert(eventSkips).values({ eventId, date }).onConflictDoNothing().run();
+    else this.db.delete(eventSkips).where(and(eq(eventSkips.eventId, eventId), eq(eventSkips.date, date))).run();
   }
 
   logFor(eventId: number, limit = 200) {

@@ -106,7 +106,7 @@ Short version, in an admin PowerShell in the project folder: `powershell -Execut
 - Events that existed before you set `FORUM_CHANNEL_ID` get their post when the bot restarts.
 - When an event starts, #events marks it `🔴 Happening now` and posts a red "Happening now" card (removed when it ends).
 - Press **End event** on Discord: the #past-events line comes right away.
-- Website from Discord: **Details** on an event has **⚙️ Settings** (host/mods) and **🗓️ Calendar** buttons;
+- Website from Discord: **Details** on an event has **⚙️ Settings** (host/mods), **Add to Google Calendar** and **🗓️ Calendar & sync** buttons;
   #event-management has a **Settings →** link per event.
 - Make an event starting in ~65 minutes: at 1h before, #event-reminders gets "X starts in an hour" pinging everyone
   Going; at the start time, "X is starting now".
@@ -122,6 +122,10 @@ Short version, in an admin PowerShell in the project folder: `powershell -Execut
   in its forum post. Make the event start within a day to get the "bring something" reminder.
 - Calendar: open `/calendar` on the website (any server member can sign in and see it). Repeating events show their
   future dates dashed; click an event for links (and Settings if it's yours).
+- Calendar sync: on `/calendar` press **📲 Sync to my calendar** and pick Google or Apple. The website must be
+  reachable from the internet (Tailscale Funnel) because Google and Apple fetch the feed themselves.
+- Skip a date: on a repeating event, #event-management → More… → **📅 Skip a date**, or **Coming dates** on its
+  settings page.
 - Recurring: create the event with Discord's repeat option, or press Repeat in #event-management. After each occurrence (archived as above) everyone but the
   host is cleared and the board shows the next date.
 
