@@ -71,15 +71,19 @@ const PER_PAGE = 3;
 /** Used by the Create an event button (not tied to an event). */
 export const NO_EVENT = 0;
 
-function createRow(websiteUrl?: string) {
+/**
+ * `slot` keeps custom IDs unique: with one page the top and bottom rows sit in the same message, and Discord
+ * rejects a message with two identical custom IDs (the whole panel then fails to post).
+ */
+function createRow(websiteUrl?: string, slot: 0 | 1 = 0) {
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(mgmtId('create', NO_EVENT)).setLabel('Create an event').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(mgmtId('create', slot)).setLabel('Create an event').setStyle(ButtonStyle.Primary),
   );
   // A shared message looks the same to everyone, so this is a normal button: hosts and mods get the
   // website link privately, everyone else gets a polite no.
   if (websiteUrl) {
     row.addComponents(
-      new ButtonBuilder().setCustomId(mgmtId('advanced', NO_EVENT)).setLabel('Advanced Settings').setEmoji('🌐').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(mgmtId('advanced', slot)).setLabel('Advanced Settings').setEmoji('🌐').setStyle(ButtonStyle.Secondary),
     );
   }
   return row;
@@ -115,7 +119,7 @@ export function managementPages(ctx: RenderCtx, upcoming: EventRow[], websiteUrl
       c.addActionRowComponents(managementButtons(e, now));
     });
     c.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# Page ${p + 1} of ${total}`));
-    if (p === total - 1) c.addSeparatorComponents(sep()).addActionRowComponents(createRow(websiteUrl));
+    if (p === total - 1) c.addSeparatorComponents(sep()).addActionRowComponents(createRow(websiteUrl, 1));
     pages.push(c);
   }
   return pages;
