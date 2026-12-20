@@ -21,6 +21,7 @@ import { RsvpService, type RsvpResult } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { Board } from './board.js';
 import { Forum } from './forum.js';
+import { startupChecks } from './checks.js';
 import { newEventsMessage, parseCustomId, signupCard, type RenderCtx } from './render.js';
 import { buttonReply, interestedDm, promotedDm } from './text.js';
 
@@ -67,8 +68,9 @@ export class EventBot {
     const c = this.client;
     c.once(Events.ClientReady, (ready) => {
       log.info(`Logged in as ${ready.user.tag}`);
-      this.forum
-        .init()
+      startupChecks(this.client, this.config)
+        .catch((e) => log.error('Startup checks failed to run', e))
+        .then(() => this.forum.init())
         .catch((e) => log.error('Forum setup failed', e))
         .then(() => this.reconcile())
         .catch((e) => log.error('Startup sync failed', e));

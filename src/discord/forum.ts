@@ -42,7 +42,7 @@ export class Forum {
   /** Makes sure the forum has the four status tags. Creating them needs Manage Channels. */
   async init() {
     if (!this.channelId) {
-      log.warn('FORUM_CHANNEL_ID not set, forum posts are off');
+      log.warn('FORUM_CHANNEL_ID is not set in .env, so forum posts are OFF. Add it and restart.');
       return;
     }
     const forum = await this.forum();
