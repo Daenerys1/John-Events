@@ -432,6 +432,15 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
   const e = d.event;
   const [name, setName] = useState('');
   const [cap, setCap] = useState('');
+  const [capError, setCapError] = useState('');
+  /** Same rule as the server, shown right here instead of at the top of the page. */
+  const overLimit = (v: number | null) => {
+    const bad = v != null && e.cap != null && v > e.cap;
+    setCapError(
+      bad ? `You can’t have more people in a role than the event’s RSVP limit (${e.cap}). Use ${e.cap} or less, or raise Places first.` : '',
+    );
+    return bad;
+  };
   return (
     <Section title="Roles">
       {d.roles.length === 0 && <p className="muted">No roles yet. Add jobs like “Setup (6:00)” or “teardown”.</p>}
@@ -458,12 +467,15 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
                 className="narrow"
                 type="number"
                 min={1}
-                max={e.cap ?? undefined}
                 placeholder="no limit"
                 key={`${r.id}-${r.cap}`}
                 defaultValue={r.cap ?? ''}
                 onBlur={(x) => {
                   const v = x.target.value === '' ? null : Number(x.target.value);
+                  if (overLimit(v)) {
+                    x.target.value = r.cap == null ? '' : String(r.cap);
+                    return;
+                  }
                   if (v !== r.cap) void run(() => api.editRole(e.id, r.id, { cap: v }));
                 }}
               />
@@ -478,6 +490,7 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
         className="row"
         onSubmit={(x) => {
           x.preventDefault();
+          if (overLimit(cap === '' ? null : Number(cap))) return;
           void run(
             () => api.addRole(e.id, { name, cap: cap === '' ? null : Number(cap), countsTowardGoing: true }),
             () => {
@@ -488,9 +501,10 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
         }}
       >
         <input className="grow" placeholder="New role, e.g. Setup (6:00)" maxLength={80} value={name} onChange={(x) => setName(x.target.value)} required />
-        <input className="narrow" type="number" min={1} max={e.cap ?? undefined} placeholder={e.cap ? `limit (max ${e.cap})` : 'limit'} value={cap} onChange={(x) => setCap(x.target.value)} />
+        <input className="narrow" type="number" min={1} placeholder={e.cap ? `limit (max ${e.cap})` : 'limit'} value={cap} onChange={(x) => setCap(x.target.value)} />
         <button type="submit">Add</button>
       </form>
+      {capError && <p className="error">{capError}</p>}
     </Section>
   );
 }

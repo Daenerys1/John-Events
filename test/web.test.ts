@@ -211,7 +211,7 @@ describe('API', () => {
     ctx.store.applyEdit(ctx.e, { title: ctx.e.title, description: '', location: 'Glass Die', startAt: ctx.e.startAt, endAt: ctx.e.endAt, cap: 5 });
     let r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Setup', cap: 6 } });
     expect(r.statusCode).toBe(400);
-    expect(r.json().error).toMatch(/at most 5/);
+    expect(r.json().error).toMatch(/RSVP limit \(5\)/);
     r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Setup', cap: 5 } });
     const id = r.json().roles[0].id;
     r = await ctx.app.inject({ method: 'PATCH', url: `/api/events/${ctx.e.id}/roles/${id}`, headers: as(HOST), payload: { cap: 9 } });
