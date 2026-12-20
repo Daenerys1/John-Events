@@ -100,7 +100,10 @@ refresh token. Hosting: one small always-on box with a persistent disk.
 2. ✅ RSVPs: signup card, Join/Maybe/Leave/Details, private replies, signup DM, caps, waitlist, promotion DM.
    (The #events board and #new-events post landed here too.)
 3. ✅ Channels: forum post per event with tags and [Full], adding Going people to the thread
-   (`src/discord/forum.ts`; optional `FORUM_CHANNEL_ID`). Startup sync opens a post for any upcoming event missing one.
+   (`src/discord/forum.ts`; optional `FORUM_CHANNEL_ID`). Startup sync opens a post for any upcoming event missing one,
+   except events that are over and events imported on the bot's first run (`quiet_import`), so going live in the
+   main server posts nothing for existing events. "Over" = past end time (or start + 3h); Discord leaves un-started
+   events as scheduled after their time, so status alone isn't trusted (`isOver` in `src/events/store.ts`).
    Thread renames are rate limited by Discord (~2 per 10 min), so forum syncs are queued per event and only edit changes.
    People who leave or switch to Maybe are not removed from the thread.
 4. Timers: reminders (1h before and at start), #past-events archive, recurring reset.

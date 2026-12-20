@@ -16,7 +16,7 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { EventRow, EventStatus, RsvpRow } from '../db/schema.js';
-import { EventStore, type ScheduledEventInfo } from '../events/store.js';
+import { EventStore, isOver, type ScheduledEventInfo } from '../events/store.js';
 import { RsvpService, type RsvpResult } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { Board } from './board.js';
@@ -197,7 +197,8 @@ export class EventBot {
   /** Opens the #event-forum post if there isn't one yet. Never blocks the rest on a failure. */
   private async openForumPost(event: EventRow): Promise<EventRow> {
     if (!this.forum.enabled || event.forumThreadId) return event;
-    if (event.status !== 'scheduled' && event.status !== 'active') return event;
+    // Never open posts for events that are over, or that existed before the bot's first run.
+    if (event.quietImport || isOver(event)) return event;
     try {
       return await this.forum.create(event);
     } catch (e) {
@@ -261,8 +262,8 @@ export class EventBot {
   }
 
   /** Adds the event to the DB with the host as Going. */
-  private async importEvent(e: GuildScheduledEvent): Promise<EventRow> {
-    const row = this.store.create(toInfo(e));
+  private async importEvent(e: GuildScheduledEvent, quiet = false): Promise<EventRow> {
+    const row = this.store.create(toInfo(e), { quiet });
     const host = await this.client.users.fetch(row.hostId).catch(() => null);
     this.rsvp.join(row, {
       userId: row.hostId,
@@ -278,7 +279,8 @@ export class EventBot {
   /**
    * Catches up on anything that happened while the bot was offline: new, edited and removed events,
    * and Interested changes. On the very first run existing events are imported quietly
-   * (no #new-events post, no DMs) so going live in the main server doesn't spam anyone.
+   * (no #new-events post, no forum post, no DMs) so going live in the main server doesn't spam anyone.
+   * Events that are already over never get a #new-events or forum post.
    */
   private async reconcile() {
     const firstRun = this.store.count() === 0;
@@ -290,9 +292,9 @@ export class EventBot {
       let row = this.rsvp.getEventByDiscordId(e.id);
       const isNew = !row;
       if (!row) {
-        row = await this.importEvent(e);
+        row = await this.importEvent(e, firstRun);
         row = await this.openForumPost(row);
-        if (!firstRun) await this.postNewEvent(row);
+        if (!firstRun && !isOver(row)) await this.postNewEvent(row);
       } else {
         const { row: updated, capChanged } = this.store.update(row, toInfo(e));
         row = await this.openForumPost(updated);
@@ -304,8 +306,8 @@ export class EventBot {
       await this.editNewEvent(fresh);
     }
 
-    // Events we still think are upcoming but Discord no longer has.
-    for (const row of this.store.upcoming()) {
+    // Events we still think are open but Discord no longer has.
+    for (const row of this.store.open()) {
       if (live.has(row.discordEventId)) continue;
       const status: EventStatus = (row.endAt ?? row.startAt) < Date.now() ? 'finished' : 'cancelled';
       await this.afterChange(this.store.setStatus(row.id, status));

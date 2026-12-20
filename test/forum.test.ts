@@ -11,7 +11,7 @@ const tz = 'America/Los_Angeles';
 const base = {
   id: 1, discordEventId: '99', guildId: '1', title: 'Board game night', description: '', location: 'The Glass Die',
   startAt: DateTime.fromISO('2027-01-15T18:00', { zone: tz }).toMillis(), endAt: null, hostId: 'h', cap: 6,
-  signupsOpen: true, status: 'scheduled', repeat: null, forumThreadId: null, newEventsMessageId: null, createdAt: 0,
+  signupsOpen: true, status: 'scheduled', repeat: null, forumThreadId: null, newEventsMessageId: null, quietImport: false, createdAt: 0,
 } satisfies EventRow;
 
 describe('forum', () => {
