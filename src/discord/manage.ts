@@ -24,17 +24,21 @@ import {
 import type { Config } from '../config.js';
 import type { EventRow, RsvpRow } from '../db/schema.js';
 import { parseCap } from '../events/cap.js';
-import type { EventStore } from '../events/store.js';
+import { isLive, type EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { parseWhen } from '../util/parseWhen.js';
 import { boardDate } from '../util/time.js';
 import { ACCENT, eventLines, type RenderCtx } from './render.js';
-import { UserError, type Audience, type EventActions } from './actions.js';
+import { NEW_EVENT_HOURS, UserError, type Audience, type EventActions } from './actions.js';
 
 // ------------------------------------------------------------------ ids
 
 export type MgmtAction =
+  | 'create'
+  | 'create-submit'
+  | 'advanced'
+  | 'end'
   | 'edit'
   | 'repeat'
   | 'signups'
@@ -59,20 +63,40 @@ export function parseMgmtId(id: string): { action: MgmtAction; eventId: number }
 // ------------------------------------------------------------------ panel rendering
 
 /*
- * Each entry: text + 1 row of 5 buttons + separator = 8 components, so 4 per message (40 max),
- * matching the old bot's 4-ish per page. Each page ends with "Page N of M".
+ * Like the old bot: "Create an event" + "🌐 Advanced Settings" at the top of page 1 and the bottom of the last page,
+ * then entries of text + 1 row of 5 buttons, "Page N of M" at the end. Components V2 allows 40 per message:
+ * container 1 + 2 × (row of 2 = 3) + separators + 3 × (text + row of 5 = 7) stays well under.
  */
-const PER_PAGE = 4;
+const PER_PAGE = 3;
+/** Used by the Create an event button (not tied to an event). */
+export const NO_EVENT = 0;
+
+function createRow(websiteUrl?: string) {
+  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(mgmtId('create', NO_EVENT)).setLabel('Create an event').setStyle(ButtonStyle.Primary),
+  );
+  // A shared message looks the same to everyone, so this is a normal button: hosts and mods get the
+  // website link privately, everyone else gets a polite no.
+  if (websiteUrl) {
+    row.addComponents(
+      new ButtonBuilder().setCustomId(mgmtId('advanced', NO_EVENT)).setLabel('Advanced Settings').setEmoji('🌐').setStyle(ButtonStyle.Secondary),
+    );
+  }
+  return row;
+}
 
 export function repeatText(repeat: string | null): string {
   return repeat ? `Repeats ${repeat}` : 'Repeat';
 }
 
-export function managementPages(ctx: RenderCtx, upcoming: EventRow[], websiteUrl?: string): ContainerBuilder[] {
+export function managementPages(ctx: RenderCtx, upcoming: EventRow[], websiteUrl?: string, now = Date.now()): ContainerBuilder[] {
+  const sep = () => new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small);
   if (upcoming.length === 0) {
     return [
       new ContainerBuilder()
         .setAccentColor(ACCENT)
+        .addActionRowComponents(createRow(websiteUrl))
+        .addSeparatorComponents(sep())
         .addTextDisplayComponents(new TextDisplayBuilder().setContent('No upcoming events to manage.')),
     ];
   }
@@ -80,22 +104,25 @@ export function managementPages(ctx: RenderCtx, upcoming: EventRow[], websiteUrl
   const pages: ContainerBuilder[] = [];
   for (let p = 0; p < total; p++) {
     const c = new ContainerBuilder().setAccentColor(ACCENT);
+    if (p === 0) c.addActionRowComponents(createRow(websiteUrl)).addSeparatorComponents(sep());
     const slice = upcoming.slice(p * PER_PAGE, (p + 1) * PER_PAGE);
     slice.forEach((e, i) => {
-      if (i > 0) c.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
+      if (i > 0) c.addSeparatorComponents(sep());
       const settings = websiteUrl ? ` [Settings →](${websiteUrl}/events/${e.id})` : '';
       c.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(eventLines(ctx, e, { titleSuffix: settings, showRepeat: true }).slice(0, 900)),
+        new TextDisplayBuilder().setContent(eventLines(ctx, e, { titleSuffix: settings, showRepeat: true, live: isLive(e, now) }).slice(0, 900)),
       );
-      c.addActionRowComponents(managementButtons(e));
+      c.addActionRowComponents(managementButtons(e, now));
     });
     c.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# Page ${p + 1} of ${total}`));
+    if (p === total - 1) c.addSeparatorComponents(sep()).addActionRowComponents(createRow(websiteUrl));
     pages.push(c);
   }
   return pages;
 }
 
-function managementButtons(e: EventRow) {
+/** Edit / Repeat / Close signups / (End while it's on, otherwise More…) / Cancel. */
+function managementButtons(e: EventRow, now = Date.now()) {
   const repeat = new ButtonBuilder()
     .setCustomId(mgmtId('repeat', e.id))
     .setLabel(repeatText(e.repeat))
@@ -108,8 +135,10 @@ function managementButtons(e: EventRow) {
       .setCustomId(mgmtId('signups', e.id))
       .setLabel(e.signupsOpen ? 'Close signups' : 'Open signups')
       .setStyle(ButtonStyle.Secondary),
+    isLive(e, now)
+      ? new ButtonBuilder().setCustomId(mgmtId('end', e.id)).setLabel('End').setStyle(ButtonStyle.Secondary)
+      : new ButtonBuilder().setCustomId(mgmtId('more', e.id)).setLabel('More…').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setCustomId(mgmtId('cancel', e.id)).setLabel('Cancel').setStyle(ButtonStyle.Danger),
-    new ButtonBuilder().setCustomId(mgmtId('more', e.id)).setLabel('More…').setStyle(ButtonStyle.Secondary),
   );
 }
 
@@ -141,6 +170,8 @@ export class Management {
   async handle(i: Interaction) {
     const parsed = parseMgmtId(i.customId);
     if (!parsed) return;
+    if (parsed.action === 'create' || parsed.action === 'create-submit') return this.handleCreate(i, parsed.action);
+    if (parsed.action === 'advanced') return this.handleAdvanced(i);
     const event = this.rsvp.getEvent(parsed.eventId);
     if (!event) return this.say(i, "That event doesn't exist anymore.");
 
@@ -161,12 +192,97 @@ export class Management {
     }
   }
 
+  // ---- advanced settings (website link, hosts and mods only)
+
+  private async handleAdvanced(i: Interaction) {
+    const url = this.config.websiteUrl;
+    if (!url) return this.say(i, 'The settings website isn’t set up yet.');
+    if (!isMod(i.member, this.config.modRoleIds) && !this.actions.hostsAnEvent(i.user.id)) {
+      return this.say(i, 'Advanced Settings is for event hosts and mods. Make an event with **Create an event** and you’ll get in 🙂');
+    }
+    return i.reply({
+      content: 'Here you go. Sign in with Discord to change your events.',
+      components: [
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Open Advanced Settings').setEmoji('🌐').setURL(`${url}/events`),
+        ),
+      ],
+      flags: MessageFlags.Ephemeral,
+      allowedMentions: { parse: [] },
+    });
+  }
+
+  // ---- create
+
+  /** Anyone who could make an event in Discord itself (Create Events / Manage Events), or a mod. */
+  static canCreate(member: GuildMember, modRoleIds: string[]) {
+    return isMod(member, modRoleIds) || member.permissions.has(P.CreateEvents);
+  }
+
+  private async handleCreate(i: Interaction, action: 'create' | 'create-submit') {
+    if (!Management.canCreate(i.member, this.config.modRoleIds)) {
+      return this.say(i, 'You need Discord’s **Create Events** permission to make events. Ask a mod.');
+    }
+    if (i.isButton()) return i.showModal(this.createModal());
+    if (!i.isModalSubmit()) return;
+    const whenText = i.fields.getTextInputValue('when');
+    const capText = i.fields.getTextInputValue('cap').trim();
+    const description = i.fields.getTextInputValue('about');
+    const startAt = parseWhen(whenText, this.ctx.timezone);
+    if (startAt == null) return this.say(i, `Couldn't read **${escapeMarkdown(whenText)}** as a date. Try like \`7/11 8pm\`.`);
+    let cap: number | null = null;
+    if (capText && !/^no( limit)?$/i.test(capText)) {
+      cap = Number(capText);
+      if (!Number.isInteger(cap) || cap < 1) return this.say(i, 'Places has to be a whole number (or empty for no limit).');
+    } else if (!capText) {
+      cap = parseCap(description);
+    }
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const row = await this.actions.create(
+        { title: i.fields.getTextInputValue('title'), description, location: i.fields.getTextInputValue('where'), startAt, cap },
+        i.user.id,
+      );
+      await i.editReply(
+        `Made ${b(row.title)} 🎉 You're the host. It's on #events now; change the length or add a picture on the Discord event itself.`,
+      );
+    } catch (err) {
+      if (!(err instanceof UserError)) throw err;
+      await i.editReply(err.message);
+    }
+  }
+
+  private createModal() {
+    const input = (id: string, style = TextInputStyle.Short, max = 100, required = true) =>
+      new TextInputBuilder().setCustomId(id).setStyle(style).setMaxLength(max).setRequired(required);
+    return new ModalBuilder()
+      .setCustomId(mgmtId('create-submit', NO_EVENT))
+      .setTitle('Create an event')
+      .addLabelComponents(
+        new LabelBuilder().setLabel('Title').setTextInputComponent(input('title')),
+        new LabelBuilder()
+          .setLabel('When')
+          .setDescription(`Like 7/11 8pm or 12/24 6:30pm (Pacific). Lasts ${NEW_EVENT_HOURS} hours; change it on Discord.`)
+          .setTextInputComponent(input('when', TextInputStyle.Short, 40)),
+        new LabelBuilder().setLabel('Where').setTextInputComponent(input('where', TextInputStyle.Short, 100, false)),
+        new LabelBuilder()
+          .setLabel('Places')
+          .setDescription('Max people Going. Leave empty for no limit.')
+          .setTextInputComponent(input('cap', TextInputStyle.Short, 4, false)),
+        new LabelBuilder().setLabel('About').setTextInputComponent(input('about', TextInputStyle.Paragraph, 1000, false)),
+      );
+  }
+
   // ---- buttons
 
   private async onButton(i: ButtonInteraction<'cached'>, action: MgmtAction, e: EventRow, mod: boolean) {
     switch (action) {
       case 'edit':
         return i.showModal(this.editModal(e));
+      case 'end': {
+        await this.actions.end(e, i.user.id, 'discord');
+        return this.say(i, `Ended ${b(e.title)}. It's in #past-events now.`);
+      }
       case 'repeat':
         return i.showModal(this.repeatModal(e));
       case 'signups': {

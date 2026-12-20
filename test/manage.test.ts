@@ -24,7 +24,7 @@ function setup() {
 const count = (c: any): number => 1 + (c.components ?? []).reduce((n: number, x: any) => n + count(x), 0);
 
 describe('management panel', () => {
-  it('4 events per page, within 40 components, with page numbers and repeat label', () => {
+  it('3 events per page, within 40 components, with page numbers and repeat label', () => {
     const { store, ctx, mk } = setup();
     for (let i = 0; i < 9; i++) mk(i);
     store.setRepeat(store.upcoming()[0].id, 'weekly');
@@ -36,6 +36,23 @@ describe('management panel', () => {
     expect(json).toContain('Repeats weekly');
     expect(json).toContain('(weekly)');
     expect(json).toContain('[Settings →](https://events.example/events/');
+  });
+
+  it('Create an event + Advanced Settings on top of page 1 and bottom of the last page; End only while live', () => {
+    const { store, ctx, mk } = setup();
+    for (let i = 0; i < 5; i++) mk(i);
+    const live = mk(9);
+    store.applyEdit(live, { ...live, startAt: Date.now() - 60_000, endAt: Date.now() + 3_600_000 });
+    const pages = managementPages(ctx, store.upcoming(), 'https://events.example').map((p) => JSON.stringify(p.toJSON()));
+    expect(pages).toHaveLength(2);
+    const first = pages[0];
+    const last = pages[1];
+    expect(first.indexOf('mgmt:create:0')).toBeLessThan(first.indexOf('Page 1 of 2'));
+    expect(first).toContain('mgmt:advanced:0');
+    expect(last.lastIndexOf('mgmt:create:0')).toBeGreaterThan(last.indexOf('Page 2 of 2'));
+    expect(first).toContain(`mgmt:end:${live.id}`);
+    expect(first).not.toContain(`mgmt:end:${store.upcoming()[1].id}`);
+    expect(JSON.stringify(managementPages(ctx, [], undefined)[0].toJSON())).toContain('mgmt:create:0');
   });
 
   it('round-trips ids', () => {
@@ -125,6 +142,73 @@ describe('Management actions', () => {
     expect(h.editDiscordEvent).toHaveBeenCalledOnce();
     expect(rsvp.roster(row).going.map((r) => r.userId)).toEqual(['host', 'a', 'b']);
     expect(f.replies.at(-1)).toContain('Saved');
+  });
+
+  it('create: makes a Discord event hosted by the clicker, with places; refuses people without Create Events', async () => {
+    const { store, rsvp, ctx } = setup();
+    const h = {
+      ...host(),
+      createDiscordEvent: vi.fn(async (input: any, hostId: string, cap: number | null) =>
+        store.create({ discordEventId: 'new', guildId: 'g', title: input.name, description: input.description, location: input.location,
+          startAt: input.startAt, endAt: input.endAt, hostId, cap, status: 'scheduled' } as never)),
+    };
+    const m = make(store, rsvp, ctx, h);
+    const year = DateTime.now().setZone(tz).year + 1;
+    const fields = { title: 'Taco night', when: `7/11/${year} 8pm`, where: 'My place', cap: '8', about: 'Bring salsa' };
+    const nope = fakeModal(mgmtId('create-submit', 0), 'someone', fields);
+    await m.handle(nope.i);
+    expect(h.createDiscordEvent).not.toHaveBeenCalled();
+    expect(nope.replies.at(-1)).toContain('Create Events');
+
+    const ok = fakeModal(mgmtId('create-submit', 0), 'maker', fields, [P.CreateEvents]);
+    await m.handle(ok.i);
+    expect(h.createDiscordEvent).toHaveBeenCalledOnce();
+    const [input, hostId, cap] = h.createDiscordEvent.mock.calls[0];
+    expect(hostId).toBe('maker');
+    expect(cap).toBe(8);
+    expect(input.endAt - input.startAt).toBe(2 * 3_600_000);
+    expect(ok.replies.at(-1)).toContain('Taco night');
+
+    const past = fakeModal(mgmtId('create-submit', 0), 'maker', { ...fields, when: `7/11/${year - 3} 8pm` }, [P.CreateEvents]);
+    await m.handle(past.i);
+    expect(past.replies.at(-1)).toContain('past');
+    expect(h.createDiscordEvent).toHaveBeenCalledOnce();
+  });
+
+  it('Advanced Settings: link for hosts and mods, a polite no for everyone else', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    mk();
+    const m = new Management({ modRoleIds: [], websiteUrl: 'https://events.example' } as unknown as Config, rsvp, ctx,
+      new EventActions(cfg, store, rsvp, host()));
+    const click = (userId: string, perms: bigint[] = []) => {
+      const out: any[] = [];
+      const i = {
+        customId: mgmtId('advanced', 0), user: { id: userId },
+        member: { permissions: new PermissionsBitField(perms), roles: { cache: new Map() } },
+        isButton: () => true, isModalSubmit: () => false,
+        reply: async (r: any) => out.push(r),
+      } as never;
+      return { i, out };
+    };
+    const rando = click('rando');
+    await m.handle(rando.i);
+    expect(rando.out[0].content).toContain('hosts and mods');
+    expect(JSON.stringify(rando.out[0])).not.toContain('events.example');
+    for (const c of [click('host'), click('mod', [P.ManageGuild])]) {
+      await m.handle(c.i);
+      expect(JSON.stringify(c.out[0].components.map((r: any) => r.toJSON()))).toContain('https://events.example/events');
+    }
+  });
+
+  it('end: only while the event is on', async () => {
+    const { store, rsvp, mk } = setup();
+    const h = { ...host(), endDiscordEvent: vi.fn(async () => {}) };
+    const actions = new EventActions(cfg, store, rsvp, h as never);
+    const e = mk();
+    await expect(actions.end(e, 'host', 'panel' as never)).rejects.toThrow('hasn’t started');
+    const live = store.applyEdit(e, { ...e, startAt: Date.now() - 60_000, endAt: Date.now() + 3_600_000 });
+    await actions.end(live, 'host', 'panel' as never);
+    expect(h.endDiscordEvent).toHaveBeenCalledOnce();
   });
 
   it('edit: rejects a bad date and changes nothing', async () => {

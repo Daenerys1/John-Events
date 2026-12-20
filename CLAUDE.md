@@ -50,6 +50,10 @@ ends or is cancelled (timers `go-live` / `end-live`, `live_announced` / `live_me
 
 **#event-forum** (forum channel): one post per event named `Title — 12/20 10am`; renamed `[Full] Title — …` when full.
 Tags: open, full, finished, cancelled. Going people are added to the thread; Maybe people are not.
+The thread's first message (`forumStarter`) shows title, description, when, place, **Host**, "**N signed up** — no limit /
+X of N places left / full", then **Going**, **Maybe**, **Waitlist** as mentions (edited with no pings, kept under 2000
+chars), with buttons Join, Leave, Edit (Edit = the #event-management form, host/mods only).
+Leaving (Leave button or un-Interested) posts "👋 **Name** left the event." in the thread and removes them from it.
 Members can still make their own posts there.
 
 **#event-reminders** (read only): "{title} starts in an hour" and "{title} is starting now". Big title,
@@ -59,8 +63,11 @@ Members can still make their own posts there.
 **Title** - `Sun 12/13 10pm (weekly)` 📍 location 💬 forum link · `7` (or `10/10`) 👥 names, host underlined.
 
 **#event-management** (visible to hosts for their own events, mods/admins for all): paginated embed ("Page 1 of 5"),
+**Create an event** + **🌐 Advanced Settings** buttons at the top of page 1 and the bottom of the last page,
 **Settings →** link to the website per event, buttons Edit, Repeat (shows 🔁 Repeats weekly once set),
-Close signups, Cancel (red).
+Close signups, End (while live) or More…, Cancel (red). Create an event = pop-up form that makes a real Discord event
+(2h long, hosted by the clicker; needs Create Events or mod). Advanced Settings is a normal button that privately
+replies with the website link for hosts (of any open event) and mods, and a polite no for everyone else.
 
 **Names**: lists show short display names (admin overridable, `name_overrides` table); reminders ping the real accounts.
 
@@ -109,7 +116,7 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
    main server posts nothing for existing events. "Over" = past end time (or start + 3h); Discord leaves un-started
    events as scheduled after their time, so status alone isn't trusted (`isOver` in `src/events/store.ts`).
    Thread renames are rate limited by Discord (~2 per 10 min), so forum syncs are queued per event and only edit changes.
-   People who leave or switch to Maybe are not removed from the thread.
+   People who leave are told about in the thread and removed from it; switching to Maybe doesn't remove anyone.
 4. ✅ Timers (`src/discord/timers.ts`, 30s DB-backed loop; state = `reminder_*_sent` flags + status on the event row):
    - Reminders in `REMINDERS_CHANNEL_ID` 1h before and at start, pinging Going by user ID (chunks of 80).
      Late catch-up rules: hour reminder skipped if <5 min to go, start reminder skipped if >15 min past.
@@ -121,7 +128,7 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
      The #event-management Repeat button (step 5) will set `repeat`.
    - Host pressing End event on Discord archives it right away (#past-events line, finished / recurring reset).
      Deleting a past event archives it.
-5. ✅ #event-management panel (`src/discord/manage.ts`, `MANAGEMENT_CHANNEL_ID`): pages of 4 events with "Page N of M",
+5. ✅ #event-management panel (`src/discord/manage.ts`, `MANAGEMENT_CHANNEL_ID`): pages of 3 events with "Page N of M",
    Settings → link when `WEBSITE_URL` is set, buttons Edit / Repeat (🔁 Repeats weekly) / Close·Open signups / Cancel / More….
    - Who: the event's host, or a mod (Administrator, Manage Server, Manage Events, or a role in `MOD_ROLE_IDS`).
      Checked on every click; channel visibility itself is a server setting.
