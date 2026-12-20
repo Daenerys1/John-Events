@@ -99,3 +99,31 @@ describe('RsvpService', () => {
     expect(rsvp.promote(row).map((p) => p.userId)).toEqual(['b']);
   });
 });
+
+describe('upcoming / isOver', () => {
+  it('hides events whose time has passed even if Discord still says scheduled', async () => {
+    const { isOver } = await import('../src/events/store.js');
+    const past = store.create({
+      discordEventId: 'past', guildId: 'g', title: 'Old', description: '', location: '',
+      startAt: Date.now() - 5 * 3_600_000, endAt: null, hostId: 'h', status: 'scheduled',
+    });
+    const live = store.create({
+      discordEventId: 'live', guildId: 'g', title: 'Now', description: '', location: '',
+      startAt: Date.now() - 3_600_000, endAt: Date.now() + 3_600_000, hostId: 'h', status: 'active',
+    });
+    makeEvent();
+    expect(isOver(past)).toBe(true);
+    expect(isOver(live)).toBe(false);
+    expect(store.upcoming().map((e) => e.title)).toEqual(['Now', 'Board game night']);
+    expect(store.open().length).toBe(3);
+  });
+
+  it('marks first-run imports as quiet', () => {
+    const e = store.create(
+      { discordEventId: 'q', guildId: 'g', title: 'Q', description: '', location: '', startAt: Date.now() + 1e7, endAt: null, hostId: 'h', status: 'scheduled' },
+      { quiet: true },
+    );
+    expect(e.quietImport).toBe(true);
+    expect(makeEvent().quietImport).toBe(false);
+  });
+});

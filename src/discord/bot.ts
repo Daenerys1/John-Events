@@ -16,10 +16,12 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { EventRow, EventStatus, RsvpRow } from '../db/schema.js';
-import { EventStore, type ScheduledEventInfo } from '../events/store.js';
+import { EventStore, isOver, type ScheduledEventInfo } from '../events/store.js';
 import { RsvpService, type RsvpResult } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { Board } from './board.js';
+import { Forum } from './forum.js';
+import { startupChecks } from './checks.js';
 import { newEventsMessage, parseCustomId, signupCard, type RenderCtx } from './render.js';
 import { buttonReply, interestedDm, promotedDm } from './text.js';
 
@@ -31,6 +33,7 @@ export class EventBot {
   private readonly rsvp: RsvpService;
   private readonly ctx: RenderCtx;
   private readonly board: Board;
+  private readonly forum: Forum;
 
   constructor(
     private readonly config: Config,
@@ -47,6 +50,7 @@ export class EventBot {
     this.rsvp = new RsvpService(db);
     this.ctx = { rsvp: this.rsvp, timezone: config.timezone, guildId: config.guildId };
     this.board = new Board(this.client, db, this.store, this.ctx, config.eventsChannelId);
+    this.forum = new Forum(this.client, this.store, this.ctx, config.forumChannelId);
     this.wire();
   }
 
@@ -64,7 +68,12 @@ export class EventBot {
     const c = this.client;
     c.once(Events.ClientReady, (ready) => {
       log.info(`Logged in as ${ready.user.tag}`);
-      this.reconcile().catch((e) => log.error('Startup sync failed', e));
+      startupChecks(this.client, this.config)
+        .catch((e) => log.error('Startup checks failed to run', e))
+        .then(() => this.forum.init())
+        .catch((e) => log.error('Forum setup failed', e))
+        .then(() => this.reconcile())
+        .catch((e) => log.error('Startup sync failed', e));
     });
 
     const guard =
@@ -95,8 +104,9 @@ export class EventBot {
   private async onEventCreate(e: GuildScheduledEvent) {
     if (!this.ours(e.guildId)) return;
     if (this.rsvp.getEventByDiscordId(e.id)) return;
-    const row = await this.importEvent(e);
+    let row = await this.importEvent(e);
     log.info(`New event "${row.title}" (#${row.id})`);
+    row = await this.openForumPost(row);
     await this.postNewEvent(row);
     this.board.refresh();
   }
@@ -106,8 +116,8 @@ export class EventBot {
     const existing = this.rsvp.getEventByDiscordId(e.id);
     if (!existing) return this.onEventCreate(e);
     const { row, capChanged } = this.store.update(existing, toInfo(e));
-    if (capChanged) await this.notifyPromoted(row, this.rsvp.promote(row));
-    await this.afterChange(row);
+    if (capChanged) await this.handleResult(row, { outcome: 'already', promoted: this.rsvp.promote(row), changed: true });
+    else await this.afterChange(row);
   }
 
   private async onEventDelete(e: AnyScheduledEvent) {
@@ -127,7 +137,7 @@ export class EventBot {
     const res = this.rsvp.join(event, { userId: user.id, displayName, source: 'interested' });
     const dm = interestedDm(res.outcome, event.title);
     if (dm) await this.dm(user.id, dm);
-    await this.handleResult(event, res);
+    await this.handleResult(event, res, user.id);
   }
 
   private async onUninterested(e: AnyScheduledEvent, user: User) {
@@ -166,23 +176,41 @@ export class EventBot {
           : this.rsvp.leave(event, actor);
 
     await i.reply({ content: buttonReply(res.outcome, event.title), flags: MessageFlags.Ephemeral });
-    await this.handleResult(event, res);
+    await this.handleResult(event, res, i.user.id);
   }
 
   // ---------------------------------------------------------------- shared
 
-  private async handleResult(event: EventRow, res: RsvpResult) {
-    await this.notifyPromoted(event, res.promoted);
-    if (res.changed) await this.afterChange(this.rsvp.getEvent(event.id) ?? event);
+  private async handleResult(event: EventRow, res: RsvpResult, userId?: string) {
+    const fresh = this.rsvp.getEvent(event.id) ?? event;
+    const toAdd = res.promoted.map((p) => p.userId);
+    if (res.outcome === 'going' && userId) toAdd.push(userId);
+    this.forum.addGoing(fresh, toAdd);
+    await this.notifyPromoted(fresh, res.promoted);
+    if (res.changed) await this.afterChange(fresh);
   }
 
   private async notifyPromoted(event: EventRow, promoted: RsvpRow[]) {
     for (const p of promoted) await this.dm(p.userId, promotedDm(event.title));
   }
 
+  /** Opens the #event-forum post if there isn't one yet. Never blocks the rest on a failure. */
+  private async openForumPost(event: EventRow): Promise<EventRow> {
+    if (!this.forum.enabled || event.forumThreadId) return event;
+    // Never open posts for events that are over, or that existed before the bot's first run.
+    if (event.quietImport || isOver(event)) return event;
+    try {
+      return await this.forum.create(event);
+    } catch (e) {
+      log.error(`Couldn't open forum post for event #${event.id}`, e);
+      return event;
+    }
+  }
+
   /** Redraw everything that shows this event. */
   private async afterChange(event: EventRow) {
     this.board.refresh();
+    this.forum.sync(event);
     await this.editNewEvent(event);
   }
 
@@ -234,8 +262,8 @@ export class EventBot {
   }
 
   /** Adds the event to the DB with the host as Going. */
-  private async importEvent(e: GuildScheduledEvent): Promise<EventRow> {
-    const row = this.store.create(toInfo(e));
+  private async importEvent(e: GuildScheduledEvent, quiet = false): Promise<EventRow> {
+    const row = this.store.create(toInfo(e), { quiet });
     const host = await this.client.users.fetch(row.hostId).catch(() => null);
     this.rsvp.join(row, {
       userId: row.hostId,
@@ -251,7 +279,8 @@ export class EventBot {
   /**
    * Catches up on anything that happened while the bot was offline: new, edited and removed events,
    * and Interested changes. On the very first run existing events are imported quietly
-   * (no #new-events post, no DMs) so going live in the main server doesn't spam anyone.
+   * (no #new-events post, no forum post, no DMs) so going live in the main server doesn't spam anyone.
+   * Events that are already over never get a #new-events or forum post.
    */
   private async reconcile() {
     const firstRun = this.store.count() === 0;
@@ -263,19 +292,22 @@ export class EventBot {
       let row = this.rsvp.getEventByDiscordId(e.id);
       const isNew = !row;
       if (!row) {
-        row = await this.importEvent(e);
-        if (!firstRun) await this.postNewEvent(row);
+        row = await this.importEvent(e, firstRun);
+        row = await this.openForumPost(row);
+        if (!firstRun && !isOver(row)) await this.postNewEvent(row);
       } else {
         const { row: updated, capChanged } = this.store.update(row, toInfo(e));
-        row = updated;
-        if (capChanged) await this.notifyPromoted(row, this.rsvp.promote(row));
+        row = await this.openForumPost(updated);
+        if (capChanged) await this.handleResult(row, { outcome: 'already', promoted: this.rsvp.promote(row), changed: true });
       }
       await this.syncInterested(e, row, firstRun && isNew);
-      await this.editNewEvent(this.rsvp.getEvent(row.id) ?? row);
+      const fresh = this.rsvp.getEvent(row.id) ?? row;
+      this.forum.sync(fresh);
+      await this.editNewEvent(fresh);
     }
 
-    // Events we still think are upcoming but Discord no longer has.
-    for (const row of this.store.upcoming()) {
+    // Events we still think are open but Discord no longer has.
+    for (const row of this.store.open()) {
       if (live.has(row.discordEventId)) continue;
       const status: EventStatus = (row.endAt ?? row.startAt) < Date.now() ? 'finished' : 'cancelled';
       await this.afterChange(this.store.setStatus(row.id, status));
@@ -312,6 +344,7 @@ export class EventBot {
         const dm = interestedDm(res.outcome, fresh.title);
         if (dm) await this.dm(id, dm);
       }
+      if (res.outcome === 'going') this.forum.addGoing(fresh, [id]);
       await this.notifyPromoted(fresh, res.promoted);
     }
 
@@ -320,6 +353,7 @@ export class EventBot {
       if (r.source !== 'interested' || subscribers.has(r.userId)) continue;
       const fresh = this.rsvp.getEvent(event.id) ?? event;
       const res = this.rsvp.leave(fresh, { userId: r.userId, source: 'interested' });
+      this.forum.addGoing(fresh, res.promoted.map((p) => p.userId));
       await this.notifyPromoted(fresh, res.promoted);
     }
   }

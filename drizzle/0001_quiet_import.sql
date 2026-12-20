@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `quiet_import` integer DEFAULT false NOT NULL;

@@ -16,6 +16,19 @@ export interface ScheduledEventInfo {
   status: EventStatus;
 }
 
+/** Events with no end time count as over this long after they start. */
+export const DEFAULT_LENGTH_MS = 3 * 60 * 60 * 1000;
+
+/** When the event is (or was) over. */
+export function endsAt(e: Pick<EventRow, 'startAt' | 'endAt'>): number {
+  return e.endAt ?? e.startAt + DEFAULT_LENGTH_MS;
+}
+
+/** Past its end time, or marked finished/cancelled. */
+export function isOver(e: Pick<EventRow, 'startAt' | 'endAt' | 'status'>, now = Date.now()): boolean {
+  return e.status === 'finished' || e.status === 'cancelled' || endsAt(e) <= now;
+}
+
 export class EventStore {
   constructor(private readonly db: Db) {}
 
@@ -23,8 +36,8 @@ export class EventStore {
     return this.db.select({ id: events.id }).from(events).all().length;
   }
 
-  /** Scheduled or live events, soonest first. */
-  upcoming(): EventRow[] {
+  /** Not cancelled or finished, regardless of time. */
+  open(): EventRow[] {
     return this.db
       .select()
       .from(events)
@@ -33,11 +46,19 @@ export class EventStore {
       .all();
   }
 
+  /**
+   * What the board shows: open events that haven't ended yet, soonest first.
+   * (Discord leaves un-started events as "scheduled" after their time passes, so status alone isn't enough.)
+   */
+  upcoming(now = Date.now()): EventRow[] {
+    return this.open().filter((e) => !isOver(e, now));
+  }
+
   /** Inserts a new event. The cap comes from the description (see parseCap). */
-  create(info: ScheduledEventInfo): EventRow {
+  create(info: ScheduledEventInfo, opts: { quiet?: boolean } = {}): EventRow {
     const row = this.db
       .insert(events)
-      .values({ ...info, cap: parseCap(info.description) })
+      .values({ ...info, cap: parseCap(info.description), quietImport: !!opts.quiet })
       .returning()
       .get();
     this.db
@@ -73,6 +94,10 @@ export class EventStore {
 
   setStatus(id: number, status: EventStatus): EventRow {
     return this.db.update(events).set({ status }).where(eq(events.id, id)).returning().get();
+  }
+
+  setForumThread(id: number, threadId: string): EventRow {
+    return this.db.update(events).set({ forumThreadId: threadId }).where(eq(events.id, id)).returning().get();
   }
 
   setNewEventsMessage(id: number, messageId: string) {
