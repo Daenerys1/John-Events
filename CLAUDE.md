@@ -116,7 +116,16 @@ refresh token. Hosting: one small always-on box with a persistent disk.
      archive/reset first), otherwise from our `repeat` column (we move the Discord event; needs Manage Events).
      The #event-management Repeat button (step 5) will set `repeat`.
    - Host ending the event on Discord = end time is now; archive follows 3h later. Deleting a past event archives it.
-5. #event-management panel and admin powers, including name overrides.
+5. ✅ #event-management panel (`src/discord/manage.ts`, `MANAGEMENT_CHANNEL_ID`): pages of 4 events with "Page N of M",
+   Settings → link when `WEBSITE_URL` is set, buttons Edit / Repeat (🔁 Repeats weekly) / Close·Open signups / Cancel / More….
+   - Who: the event's host, or a mod (Administrator, Manage Server, Manage Events, or a role in `MOD_ROLE_IDS`).
+     Checked on every click; channel visibility itself is a server setting.
+   - Edit = pop-up form (Title, When as casual "7/11 8pm" via `src/util/parseWhen.ts`, Where, Places, About); pushes
+     the change to the Discord event and re-arms reminders if the time moved.
+   - Repeat sets our `repeat` (refused if the Discord event has its own repeat rule). Cancel takes an optional message,
+     cancels the Discord event, and posts in the forum post tagging everyone signed up.
+   - More… → Announce (tags Going, or Going + Maybe), Add / remove people (bypasses closed signups), Display names
+     (mods only, global `name_overrides`). Posts go to the forum post, or #event-reminders if there's no post.
 6. Website: login, My events, settings page (details, toggles, roster, log, roles), messages, polls.
 7. Potluck Google Sheet and the bring-something reminder.
 8. Then: the calendar.
@@ -128,5 +137,5 @@ refresh token. Hosting: one small always-on box with a persistent disk.
   `npm run db:generate -- --name <change>`.
 - `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows.
 - `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
-  `text.ts` user-facing wording, `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `checks.ts` startup checklist.
+  `text.ts` user-facing wording, `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `checks.ts` startup checklist.
 - `npm test` (vitest), `npm run typecheck`, `npm run dev` (tsx watch).

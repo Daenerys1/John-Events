@@ -2,24 +2,24 @@ import { MessageFlags, type Client, type TextChannel } from 'discord.js';
 import { asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { boardMessages } from '../db/schema.js';
-import type { EventStore } from '../events/store.js';
 import { log } from '../util/log.js';
-import { boardPages, type RenderCtx } from './render.js';
+import type { ContainerBuilder } from 'discord.js';
 
 /**
- * Keeps #events in sync: one message per board page, edited in place.
+ * A channel the bot keeps as a list of its own Components V2 messages, one per page, edited in place.
+ * Used for the #events board and the #event-management panel.
+ * Keeps it in sync: one message per board page, edited in place.
  * Redraws are debounced and run one at a time, so a burst of clicks costs one edit.
  */
-export class Board {
+export class PagedChannel {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly client: Client,
     private readonly db: Db,
-    private readonly store: EventStore,
-    private readonly ctx: RenderCtx,
     private readonly channelId: string,
+    private readonly render: () => ContainerBuilder[],
   ) {}
 
   /** Ask for a redraw soon. */
@@ -27,15 +27,15 @@ export class Board {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.running = this.running.then(() => this.redraw()).catch((e) => log.error('Board redraw failed', e));
+      this.running = this.running.then(() => this.redraw()).catch((e) => log.error(`Redraw of channel ${this.channelId} failed`, e));
     }, delayMs);
   }
 
   async redraw(): Promise<void> {
     const channel = (await this.client.channels.fetch(this.channelId)) as TextChannel | null;
-    if (!channel?.isTextBased()) throw new Error(`EVENTS_CHANNEL_ID ${this.channelId} is not a text channel`);
+    if (!channel?.isTextBased()) throw new Error(`Channel ${this.channelId} is not a text channel`);
 
-    const pages = boardPages(this.ctx, this.store.upcoming());
+    const pages = this.render();
     const stored = this.db
       .select()
       .from(boardMessages)
@@ -50,7 +50,7 @@ export class Board {
         const msg = await channel.messages.fetch(stored[i].messageId);
         await msg.edit({ components: [pages[i]], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } });
       } catch (e) {
-        log.warn(`Board page ${i} could not be edited, reposting the board`, e);
+        log.warn(`Page ${i} in ${this.channelId} could not be edited, reposting all pages`, e);
         broken = true;
         break;
       }

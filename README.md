@@ -18,7 +18,9 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
    Send Messages in Posts, Manage Threads, Add Reactions, and Manage Channels so it can create the
    `open` / `full` / `finished` / `cancelled` tags (or make those four tags yourself and skip Manage Channels).
    Also make `#event-reminders` and `#past-events` (text, read only for @everyone; the bot needs Send Messages).
-   Give the bot **Manage Events** at server level so it can move recurring events to their next date.
+   Make `#event-management` (text) for hosts and mods. The buttons check who's clicking (host of that event,
+   or a mod), so it's fine if everyone who creates events can see it.
+   Give the bot **Manage Events** at server level so it can edit, cancel and move events.
 4. **Config.** Turn on Developer Mode (User Settings → Advanced), right click to Copy ID, then:
    ```sh
    cp .env.example .env   # fill in DISCORD_TOKEN, GUILD_ID and the channel IDs
@@ -58,7 +60,9 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
   Going; at the start time, "X is starting now".
 - 3 hours after it ends, #past-events gets one line with who went, and the forum post is tagged `finished`.
   Make a short event (e.g. 15 min long) to see this sooner.
-- Recurring: create the event with Discord's repeat option. After each occurrence (archived as above) everyone but the
+- #event-management: Edit (try `When` = `7/11 8pm`), Repeat, Close signups, Cancel (with a message), and under
+  More…: Announce, Add / remove people, Display names (mods only; e.g. show "Joel" instead of a username).
+- Recurring: create the event with Discord's repeat option, or press Repeat in #event-management. After each occurrence (archived as above) everyone but the
   host is cleared and the board shows the next date.
 
 ## Dev

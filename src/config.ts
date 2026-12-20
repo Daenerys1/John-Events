@@ -21,6 +21,12 @@ export interface Config {
   remindersChannelId?: string;
   /** #past-events. Optional: without it, no archive lines. */
   pastEventsChannelId?: string;
+  /** #event-management panel. Optional. */
+  managementChannelId?: string;
+  /** Base URL of the settings website, for the Settings → links (step 6). Optional. */
+  websiteUrl?: string;
+  /** Extra roles that count as mods (besides Administrator / Manage Server / Manage Events). */
+  modRoleIds: string[];
   timezone: string;
   databasePath: string;
 }
@@ -34,6 +40,9 @@ export function loadConfig(): Config {
     forumChannelId: process.env.FORUM_CHANNEL_ID?.trim() || undefined,
     remindersChannelId: process.env.REMINDERS_CHANNEL_ID?.trim() || undefined,
     pastEventsChannelId: process.env.PAST_EVENTS_CHANNEL_ID?.trim() || undefined,
+    managementChannelId: process.env.MANAGEMENT_CHANNEL_ID?.trim() || undefined,
+    websiteUrl: process.env.WEBSITE_URL?.trim().replace(/\/+$/, '') || undefined,
+    modRoleIds: (process.env.MOD_ROLE_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     timezone: optional('TIMEZONE', 'America/Los_Angeles'),
     databasePath: optional('DATABASE_PATH', './data/events.sqlite'),
   };

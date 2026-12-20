@@ -107,6 +107,28 @@ export class EventStore {
     return this.db.update(events).set({ status }).where(eq(events.id, id)).returning().get();
   }
 
+  setSignupsOpen(id: number, open: boolean): EventRow {
+    return this.db.update(events).set({ signupsOpen: open }).where(eq(events.id, id)).returning().get();
+  }
+
+  setRepeat(id: number, repeat: string | null): EventRow {
+    return this.db.update(events).set({ repeat }).where(eq(events.id, id)).returning().get();
+  }
+
+  /** Edits from the #event-management Edit form. A new start time re-arms reminders. */
+  applyEdit(
+    existing: EventRow,
+    edit: { title: string; description: string; location: string; startAt: number; endAt: number | null; cap: number | null },
+  ): EventRow {
+    const moved = edit.startAt !== existing.startAt;
+    return this.db
+      .update(events)
+      .set({ ...edit, ...(moved ? { reminderHourSent: false, reminderStartSent: false } : {}) })
+      .where(eq(events.id, existing.id))
+      .returning()
+      .get();
+  }
+
   markReminder(id: number, kind: 'hour' | 'start') {
     this.db
       .update(events)

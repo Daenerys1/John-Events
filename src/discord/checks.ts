@@ -82,6 +82,19 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
         [P.SendMessages, 'Send Messages'],
       ],
     },
+    {
+      label: '#event-management',
+      envVar: 'MANAGEMENT_CHANNEL_ID',
+      id: config.managementChannelId,
+      type: ChannelType.GuildText,
+      typeName: 'text channel',
+      optional: true,
+      perms: [
+        [P.ViewChannel, 'View Channel'],
+        [P.SendMessages, 'Send Messages'],
+        [P.ReadMessageHistory, 'Read Message History'],
+      ],
+    },
   ];
 
   let ok = true;
@@ -95,7 +108,7 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
   const me = await guild.members.fetchMe();
 
   if (!me.permissions.has(P.ManageEvents)) {
-    lines.push('  ⚠️ Server: bot lacks Manage Events (needed to move recurring events to their next date)');
+    lines.push('  ⚠️ Server: bot lacks Manage Events (needed to edit, cancel and move events from #event-management)');
   }
 
   for (const w of wants) {

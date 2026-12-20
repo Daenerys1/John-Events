@@ -19,12 +19,13 @@ import type { EventRow, EventStatus, RsvpRow } from '../db/schema.js';
 import { EventStore, endsAt, isOver, type ScheduledEventInfo } from '../events/store.js';
 import { RsvpService, type RsvpResult } from '../rsvp/service.js';
 import { log } from '../util/log.js';
-import { Board } from './board.js';
+import { PagedChannel } from './board.js';
 import { Forum } from './forum.js';
 import { startupChecks } from './checks.js';
 import { Timers } from './timers.js';
+import { Management, managementPages, type DiscordEdit } from './manage.js';
 import { repeatFromDiscord } from '../events/recurrence.js';
-import { newEventsMessage, parseCustomId, signupCard, type RenderCtx } from './render.js';
+import { boardPages, newEventsMessage, parseCustomId, signupCard, type RenderCtx } from './render.js';
 import { buttonReply, interestedDm, promotedDm } from './text.js';
 
 type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
@@ -34,9 +35,11 @@ export class EventBot {
   private readonly store: EventStore;
   private readonly rsvp: RsvpService;
   private readonly ctx: RenderCtx;
-  private readonly board: Board;
+  private readonly board: PagedChannel;
   private readonly forum: Forum;
   private readonly timers: Timers;
+  private readonly manage: Management;
+  private readonly panel: PagedChannel | null;
 
   constructor(
     private readonly config: Config,
@@ -52,23 +55,27 @@ export class EventBot {
     this.store = new EventStore(db);
     this.rsvp = new RsvpService(db);
     this.ctx = { rsvp: this.rsvp, timezone: config.timezone, guildId: config.guildId };
-    this.board = new Board(this.client, db, this.store, this.ctx, config.eventsChannelId);
+    this.board = new PagedChannel(this.client, db, config.eventsChannelId, () => boardPages(this.ctx, this.store.upcoming()));
     this.forum = new Forum(this.client, this.store, this.ctx, config.forumChannelId);
     this.timers = new Timers(this.client, config, this.store, this.rsvp, this.ctx, {
       afterChange: (e) => this.afterChange(e),
-      discordRecurs: async (e) => {
-        const g = await this.guild();
-        const d = await g.scheduledEvents.fetch(e.discordEventId).catch(() => null);
-        return !!d?.recurrenceRule;
-      },
-      moveDiscordEvent: async (e, startAt, endAt) => {
-        const g = await this.guild();
-        await g.scheduledEvents.edit(e.discordEventId, {
-          scheduledStartTime: startAt,
-          ...(endAt != null ? { scheduledEndTime: endAt } : {}),
-        });
+      discordRecurs: (e) => this.discordRecurs(e),
+      moveDiscordEvent: (e, startAt, endAt) => this.editDiscordEvent(e, { startAt, endAt }),
+    });
+    this.manage = new Management(this.client, config, this.store, this.rsvp, this.ctx, {
+      afterChange: (e) => this.afterChange(e),
+      handleResult: (e, res, userId) => this.handleResult(e, res, userId),
+      discordRecurs: (e) => this.discordRecurs(e),
+      editDiscordEvent: (e, change) => this.editDiscordEvent(e, change),
+      refreshAll: async () => {
+        for (const e of this.store.upcoming()) await this.afterChange(e);
       },
     });
+    this.panel = config.managementChannelId
+      ? new PagedChannel(this.client, db, config.managementChannelId, () =>
+          managementPages(this.ctx, this.store.upcoming(), config.websiteUrl),
+        )
+      : null;
     this.wire();
   }
 
@@ -109,6 +116,11 @@ export class EventBot {
     c.on(
       Events.InteractionCreate,
       guard('interaction', async (i) => {
+        if ((i.isButton() || i.isModalSubmit()) && i.customId.startsWith('mgmt:')) {
+          if (!i.inCachedGuild()) return;
+          await this.manage.handle(i);
+          return;
+        }
         if (i.isButton()) await this.onButton(i);
       }),
     );
@@ -256,6 +268,7 @@ export class EventBot {
   /** Redraw everything that shows this event. */
   private async afterChange(event: EventRow) {
     this.board.refresh();
+    this.panel?.refresh();
     this.forum.sync(event);
     await this.editNewEvent(event);
   }
@@ -301,6 +314,32 @@ export class EventBot {
     } catch {
       return user.globalName ?? user.username;
     }
+  }
+
+  private async discordRecurs(e: EventRow): Promise<boolean> {
+    const g = await this.guild();
+    const d = await g.scheduledEvents.fetch(e.discordEventId).catch(() => null);
+    return !!d?.recurrenceRule;
+  }
+
+  /** Pushes our changes to the Discord event (needs Manage Events). */
+  private async editDiscordEvent(e: EventRow, change: DiscordEdit) {
+    const g = await this.guild();
+    const d = await g.scheduledEvents.fetch(e.discordEventId);
+    if (change.cancel) {
+      if (d.status === GuildScheduledEventStatus.Scheduled) await d.setStatus(GuildScheduledEventStatus.Canceled);
+      else if (d.status === GuildScheduledEventStatus.Active) await d.setStatus(GuildScheduledEventStatus.Completed);
+      return;
+    }
+    await d.edit({
+      ...(change.name !== undefined ? { name: change.name } : {}),
+      ...(change.description !== undefined ? { description: change.description } : {}),
+      ...(change.startAt !== undefined ? { scheduledStartTime: change.startAt } : {}),
+      ...(change.endAt != null ? { scheduledEndTime: change.endAt } : {}),
+      ...(change.location !== undefined && d.entityType === GuildScheduledEventEntityType.External
+        ? { entityMetadata: { location: change.location || 'TBD' } }
+        : {}),
+    });
   }
 
   private async guild(): Promise<Guild> {
@@ -360,6 +399,7 @@ export class EventBot {
     }
 
     await this.board.redraw();
+    await this.panel?.redraw().catch((e) => log.error('Management panel redraw failed', e));
     log.info('Startup sync done');
   }
 
