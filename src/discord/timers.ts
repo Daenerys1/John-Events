@@ -1,0 +1,181 @@
+import type { Client, TextChannel } from 'discord.js';
+import type { Config } from '../config.js';
+import type { EventRow } from '../db/schema.js';
+import { nextOccurrence, type Repeat } from '../events/recurrence.js';
+import { endsAt, type EventStore } from '../events/store.js';
+import type { RsvpService } from '../rsvp/service.js';
+import { log } from '../util/log.js';
+import { pastEventLine, reminderMessages, type RenderCtx } from './render.js';
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+
+/** "Starts in an hour" goes out from 1h before; skipped if we only notice within 5 min of the start. */
+export const HOUR_REMINDER_LEAD = HOUR;
+const HOUR_REMINDER_TOO_LATE = 5 * MIN;
+/** "Starting now" goes out at the start; skipped if the bot was down for more than 15 min past it. */
+const START_REMINDER_GRACE = 15 * MIN;
+/** #past-events line (and the recurring reset) this long after the event ends. */
+export const ARCHIVE_DELAY = 3 * HOUR;
+
+export type TimerAction = 'remind-hour' | 'skip-hour' | 'remind-start' | 'skip-start' | 'archive';
+
+/** Pure: what's due for this event right now. Unit tested. */
+export function dueActions(e: EventRow, now: number): TimerAction[] {
+  if (e.status !== 'scheduled' && e.status !== 'active') return [];
+  const out: TimerAction[] = [];
+  if (!e.reminderHourSent && now >= e.startAt - HOUR_REMINDER_LEAD) {
+    out.push(now < e.startAt - HOUR_REMINDER_TOO_LATE ? 'remind-hour' : 'skip-hour');
+  }
+  if (!e.reminderStartSent && now >= e.startAt) {
+    out.push(now < e.startAt + START_REMINDER_GRACE ? 'remind-start' : 'skip-start');
+  }
+  if (now >= endsAt(e) + ARCHIVE_DELAY) out.push('archive');
+  return out;
+}
+
+export interface TimerHooks {
+  /** Redraw board, #new-events and forum post. */
+  afterChange(event: EventRow): Promise<void>;
+  /** Whether the Discord event has its own recurrence rule (then Discord moves the date, not us). */
+  discordRecurs(event: EventRow): Promise<boolean>;
+  /** Move the Discord event to a new time. */
+  moveDiscordEvent(event: EventRow, startAt: number, endAt: number | null): Promise<void>;
+}
+
+/**
+ * DB-backed scheduler: every 30s it looks at open events and sends whatever is due.
+ * State lives on the event row, so a restart picks up where it left off without double-sending.
+ */
+export class Timers {
+  private handle: NodeJS.Timeout | null = null;
+  private ticking = false;
+
+  constructor(
+    private readonly client: Client,
+    private readonly config: Config,
+    private readonly store: EventStore,
+    private readonly rsvp: RsvpService,
+    private readonly ctx: RenderCtx,
+    private readonly hooks: TimerHooks,
+  ) {}
+
+  start(intervalMs = 30_000) {
+    if (this.handle) return;
+    void this.tick();
+    this.handle = setInterval(() => void this.tick(), intervalMs);
+  }
+
+  stop() {
+    if (this.handle) clearInterval(this.handle);
+    this.handle = null;
+  }
+
+  async tick(now = Date.now()) {
+    if (this.ticking) return;
+    this.ticking = true;
+    try {
+      for (const e of this.store.open()) {
+        for (const action of dueActions(e, now)) {
+          try {
+            await this.run(e, action);
+          } catch (err) {
+            log.error(`Timer ${action} failed for event #${e.id}`, err);
+          }
+        }
+      }
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async run(e: EventRow, action: TimerAction) {
+    switch (action) {
+      case 'remind-hour':
+      case 'remind-start': {
+        const kind = action === 'remind-hour' ? 'hour' : 'start';
+        // Mark first: a failed send is logged, never repeated every 30s.
+        this.store.markReminder(e.id, kind);
+        await this.remind(this.rsvp.getEvent(e.id) ?? e, kind);
+        return;
+      }
+      case 'skip-hour':
+        this.store.markReminder(e.id, 'hour');
+        log.info(`Skipped late hour reminder for "${e.title}"`);
+        return;
+      case 'skip-start':
+        this.store.markReminder(e.id, 'start');
+        log.info(`Skipped late start reminder for "${e.title}"`);
+        return;
+      case 'archive':
+        await this.rollover(this.rsvp.getEvent(e.id) ?? e);
+        return;
+    }
+  }
+
+  /** Posts the reminder and pings everyone Going, by user ID only (never @everyone or roles). */
+  private async remind(e: EventRow, kind: 'hour' | 'start') {
+    if (!this.config.remindersChannelId) return;
+    const channel = await this.channel(this.config.remindersChannelId);
+    const ids = this.rsvp.roster(e).going.map((r) => r.userId);
+    const messages = reminderMessages(e, kind, ids);
+    for (let i = 0; i < messages.length; i++) {
+      const chunk = ids.slice(i * 80, (i + 1) * 80);
+      await channel.send({ content: messages[i], allowedMentions: { parse: [], users: chunk } });
+    }
+    log.info(`Sent ${kind} reminder for "${e.title}" (${ids.length} pinged)`);
+  }
+
+  /**
+   * End of an occurrence: post the #past-events line, then either finish the event or,
+   * for a recurring one, clear everyone but the host and move it to the next date.
+   * `discordNext` is set when Discord already moved a recurring event's date.
+   */
+  async rollover(e: EventRow, discordNext?: { startAt: number; endAt: number | null }) {
+    if (e.status !== 'scheduled' && e.status !== 'active') return;
+
+    if (this.config.pastEventsChannelId) {
+      try {
+        const channel = await this.channel(this.config.pastEventsChannelId);
+        await channel.send({ content: pastEventLine(this.ctx, e), allowedMentions: { parse: [] } });
+      } catch (err) {
+        log.error(`Couldn't post #past-events line for "${e.title}"`, err);
+      }
+    }
+
+    if (!e.repeat) {
+      const done = this.store.setStatus(e.id, 'finished');
+      this.store.log(e.id, 'finished', 'auto');
+      await this.hooks.afterChange(done);
+      return;
+    }
+
+    const length = e.endAt != null ? e.endAt - e.startAt : null;
+    let startAt: number;
+    let endAt: number | null;
+    if (discordNext) {
+      ({ startAt, endAt } = discordNext);
+    } else {
+      startAt = nextOccurrence(e.startAt, e.repeat as Repeat, this.ctx.timezone);
+      endAt = length != null ? startAt + length : null;
+    }
+
+    this.rsvp.resetExceptHost(e);
+    const next = this.store.rollTo(e.id, startAt, endAt);
+    this.store.log(e.id, `moved to next occurrence (${e.repeat})`, 'auto');
+    log.info(`Recurring "${e.title}" reset and moved to ${new Date(startAt).toISOString()}`);
+
+    if (!discordNext && !(await this.hooks.discordRecurs(e))) {
+      await this.hooks.moveDiscordEvent(next, startAt, endAt).catch((err) =>
+        log.error(`Couldn't move the Discord event for "${e.title}" (bot needs Manage Events)`, err),
+      );
+    }
+    await this.hooks.afterChange(next);
+  }
+
+  private async channel(id: string): Promise<TextChannel> {
+    const ch = await this.client.channels.fetch(id);
+    if (!ch?.isTextBased() || ch.isDMBased()) throw new Error(`Channel ${id} is not a server text channel`);
+    return ch as TextChannel;
+  }
+}

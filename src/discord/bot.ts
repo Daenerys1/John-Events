@@ -16,12 +16,14 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { EventRow, EventStatus, RsvpRow } from '../db/schema.js';
-import { EventStore, isOver, type ScheduledEventInfo } from '../events/store.js';
+import { EventStore, endsAt, isOver, type ScheduledEventInfo } from '../events/store.js';
 import { RsvpService, type RsvpResult } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { Board } from './board.js';
 import { Forum } from './forum.js';
 import { startupChecks } from './checks.js';
+import { Timers } from './timers.js';
+import { repeatFromDiscord } from '../events/recurrence.js';
 import { newEventsMessage, parseCustomId, signupCard, type RenderCtx } from './render.js';
 import { buttonReply, interestedDm, promotedDm } from './text.js';
 
@@ -34,6 +36,7 @@ export class EventBot {
   private readonly ctx: RenderCtx;
   private readonly board: Board;
   private readonly forum: Forum;
+  private readonly timers: Timers;
 
   constructor(
     private readonly config: Config,
@@ -51,6 +54,21 @@ export class EventBot {
     this.ctx = { rsvp: this.rsvp, timezone: config.timezone, guildId: config.guildId };
     this.board = new Board(this.client, db, this.store, this.ctx, config.eventsChannelId);
     this.forum = new Forum(this.client, this.store, this.ctx, config.forumChannelId);
+    this.timers = new Timers(this.client, config, this.store, this.rsvp, this.ctx, {
+      afterChange: (e) => this.afterChange(e),
+      discordRecurs: async (e) => {
+        const g = await this.guild();
+        const d = await g.scheduledEvents.fetch(e.discordEventId).catch(() => null);
+        return !!d?.recurrenceRule;
+      },
+      moveDiscordEvent: async (e, startAt, endAt) => {
+        const g = await this.guild();
+        await g.scheduledEvents.edit(e.discordEventId, {
+          scheduledStartTime: startAt,
+          ...(endAt != null ? { scheduledEndTime: endAt } : {}),
+        });
+      },
+    });
     this.wire();
   }
 
@@ -59,6 +77,7 @@ export class EventBot {
   }
 
   async stop() {
+    this.timers.stop();
     await this.client.destroy();
   }
 
@@ -73,7 +92,8 @@ export class EventBot {
         .then(() => this.forum.init())
         .catch((e) => log.error('Forum setup failed', e))
         .then(() => this.reconcile())
-        .catch((e) => log.error('Startup sync failed', e));
+        .catch((e) => log.error('Startup sync failed', e))
+        .finally(() => this.timers.start());
     });
 
     const guard =
@@ -115,18 +135,44 @@ export class EventBot {
     if (!this.ours(e.guildId)) return;
     const existing = this.rsvp.getEventByDiscordId(e.id);
     if (!existing) return this.onEventCreate(e);
-    const { row, capChanged } = this.store.update(existing, toInfo(e));
+    const { row, capChanged } = await this.applyDiscordUpdate(existing, toInfo(e));
     if (capChanged) await this.handleResult(row, { outcome: 'already', promoted: this.rsvp.promote(row), changed: true });
     else await this.afterChange(row);
+  }
+
+  /** Copies a Discord-side edit onto our row, archiving/resetting first if Discord rolled a recurring event on. */
+  private async applyDiscordUpdate(existing: EventRow, info: ScheduledEventInfo) {
+    const open = existing.status === 'scheduled' || existing.status === 'active';
+    // Host ended it on Discord: treat now as the end time and let the timer archive it a few hours later.
+    if (open && info.status === 'finished') {
+      info = { ...info, status: 'active', endAt: Math.min(info.endAt ?? Date.now(), Date.now()) };
+    }
+    // Discord moved a recurring event to its next date before our end-of-occurrence pass ran:
+    // archive and reset the finished occurrence first.
+    if (
+      info.startAt > existing.startAt &&
+      endsAt(existing) <= Date.now() &&
+      (existing.status === 'scheduled' || existing.status === 'active')
+    ) {
+      await this.timers.rollover({ ...existing, repeat: existing.repeat ?? info.repeat ?? null }, {
+        startAt: info.startAt,
+        endAt: info.endAt,
+      });
+    }
+    const fresh = this.rsvp.getEvent(existing.id) ?? existing;
+    return this.store.update(fresh, info);
   }
 
   private async onEventDelete(e: AnyScheduledEvent) {
     if (!this.ours(e.guildId)) return;
     const existing = this.rsvp.getEventByDiscordId(e.id);
     if (!existing || existing.status === 'finished') return;
-    // Discord removes events some time after they end; that isn't a cancellation.
-    const status: EventStatus = (existing.endAt ?? existing.startAt) < Date.now() ? 'finished' : 'cancelled';
-    await this.afterChange(this.store.setStatus(existing.id, status));
+    // Discord removes events some time after they end; that isn't a cancellation. Archive it instead.
+    if (isOver(existing)) {
+      await this.timers.rollover({ ...existing, repeat: null });
+      return;
+    }
+    await this.afterChange(this.store.setStatus(existing.id, 'cancelled'));
   }
 
   private async onInterested(e: AnyScheduledEvent, user: User) {
@@ -296,7 +342,7 @@ export class EventBot {
         row = await this.openForumPost(row);
         if (!firstRun && !isOver(row)) await this.postNewEvent(row);
       } else {
-        const { row: updated, capChanged } = this.store.update(row, toInfo(e));
+        const { row: updated, capChanged } = await this.applyDiscordUpdate(row, toInfo(e));
         row = await this.openForumPost(updated);
         if (capChanged) await this.handleResult(row, { outcome: 'already', promoted: this.rsvp.promote(row), changed: true });
       }
@@ -309,8 +355,8 @@ export class EventBot {
     // Events we still think are open but Discord no longer has.
     for (const row of this.store.open()) {
       if (live.has(row.discordEventId)) continue;
-      const status: EventStatus = (row.endAt ?? row.startAt) < Date.now() ? 'finished' : 'cancelled';
-      await this.afterChange(this.store.setStatus(row.id, status));
+      if (isOver(row)) await this.timers.rollover({ ...row, repeat: null });
+      else await this.afterChange(this.store.setStatus(row.id, 'cancelled'));
     }
 
     await this.board.redraw();
@@ -389,5 +435,6 @@ function toInfo(e: GuildScheduledEvent): ScheduledEventInfo {
     endAt: e.scheduledEndTimestamp ?? null,
     hostId: e.creatorId ?? e.client.user.id,
     status: toStatus(e.status),
+    repeat: e.recurrenceRule ? repeatFromDiscord(e.recurrenceRule) : undefined,
   };
 }

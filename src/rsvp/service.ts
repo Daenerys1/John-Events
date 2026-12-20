@@ -155,6 +155,28 @@ export class RsvpService {
     return promoted;
   }
 
+  /**
+   * Recurring reset: everyone except the host is taken off (Going, Maybe and Waitlist).
+   * They're recorded as opted out so startup sync doesn't re-add people who are still marked
+   * Interested on Discord; re-marking Interested or pressing Join signs them up again.
+   */
+  resetExceptHost(event: EventRow): string[] {
+    return this.db.transaction(() => {
+      const removed = this.db
+        .select()
+        .from(rsvps)
+        .where(eq(rsvps.eventId, event.id))
+        .all()
+        .filter((r) => r.userId !== event.hostId);
+      for (const r of removed) {
+        this.db.delete(rsvps).where(eq(rsvps.id, r.id)).run();
+        this.db.insert(optOuts).values({ eventId: event.id, userId: r.userId }).onConflictDoNothing().run();
+      }
+      this.log(event.id, { userId: event.hostId, source: 'host' }, `recurring reset (${removed.length} removed)`, 'auto');
+      return removed.map((r) => r.userId);
+    });
+  }
+
   hasOptedOut(eventId: number, userId: string): boolean {
     return !!this.db
       .select()

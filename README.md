@@ -17,9 +17,11 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
    Make #events read only for @everyone (the bot still needs Send). In #event-forum the bot needs Create Posts,
    Send Messages in Posts, Manage Threads, Add Reactions, and Manage Channels so it can create the
    `open` / `full` / `finished` / `cancelled` tags (or make those four tags yourself and skip Manage Channels).
+   Also make `#event-reminders` and `#past-events` (text, read only for @everyone; the bot needs Send Messages).
+   Give the bot **Manage Events** at server level so it can move recurring events to their next date.
 4. **Config.** Turn on Developer Mode (User Settings → Advanced), right click to Copy ID, then:
    ```sh
-   cp .env.example .env   # fill in DISCORD_TOKEN, GUILD_ID, EVENTS_CHANNEL_ID, NEW_EVENTS_CHANNEL_ID, FORUM_CHANNEL_ID
+   cp .env.example .env   # fill in DISCORD_TOKEN, GUILD_ID and the channel IDs
    ```
 5. **Run.**
    ```sh
@@ -52,6 +54,12 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
   Fill the cap and it becomes `[Full] …` tagged `full` (Discord only allows about 2 renames per 10 minutes, so a
   quick full/not-full flip can take a few minutes to show). Cancel the event and it gets the `cancelled` tag.
 - Events that existed before you set `FORUM_CHANNEL_ID` get their post when the bot restarts.
+- Make an event starting in ~65 minutes: at 1h before, #event-reminders gets "X starts in an hour" pinging everyone
+  Going; at the start time, "X is starting now".
+- 3 hours after it ends, #past-events gets one line with who went, and the forum post is tagged `finished`.
+  Make a short event (e.g. 15 min long) to see this sooner.
+- Recurring: create the event with Discord's repeat option. After each occurrence (archived as above) everyone but the
+  host is cleared and the board shows the next date.
 
 ## Dev
 

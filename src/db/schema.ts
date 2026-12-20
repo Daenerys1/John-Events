@@ -31,6 +31,9 @@ export const events = sqliteTable(
      * Imported on the bot's very first run (it already existed, e.g. made under the old bot).
      * These never get a #new-events post or a forum post, so going live doesn't spam the server.
      */
+    /** Reminder flags for the current occurrence; reset when a recurring event rolls over. */
+    reminderHourSent: integer('reminder_hour_sent', { mode: 'boolean' }).notNull().default(false),
+    reminderStartSent: integer('reminder_start_sent', { mode: 'boolean' }).notNull().default(false),
     quietImport: integer('quiet_import', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
   },

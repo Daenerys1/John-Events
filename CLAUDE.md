@@ -106,7 +106,16 @@ refresh token. Hosting: one small always-on box with a persistent disk.
    events as scheduled after their time, so status alone isn't trusted (`isOver` in `src/events/store.ts`).
    Thread renames are rate limited by Discord (~2 per 10 min), so forum syncs are queued per event and only edit changes.
    People who leave or switch to Maybe are not removed from the thread.
-4. Timers: reminders (1h before and at start), #past-events archive, recurring reset.
+4. ✅ Timers (`src/discord/timers.ts`, 30s DB-backed loop; state = `reminder_*_sent` flags + status on the event row):
+   - Reminders in `REMINDERS_CHANNEL_ID` 1h before and at start, pinging Going by user ID (chunks of 80).
+     Late catch-up rules: hour reminder skipped if <5 min to go, start reminder skipped if >15 min past.
+   - #past-events line in `PAST_EVENTS_CHANNEL_ID` 3h after the end (end = start + 3h if no end time). Then a one-off
+     event is `finished` (forum tag finished); a recurring one keeps only the host (others go to `opt_outs` so they
+     aren't re-added from a stale Interested), moves to the next date (same local wall-clock time), and re-arms reminders.
+   - Repeat comes from Discord's own recurring-event rule if set (Discord moves the date; we detect the jump and
+     archive/reset first), otherwise from our `repeat` column (we move the Discord event; needs Manage Events).
+     The #event-management Repeat button (step 5) will set `repeat`.
+   - Host ending the event on Discord = end time is now; archive follows 3h later. Deleting a past event archives it.
 5. #event-management panel and admin powers, including name overrides.
 6. Website: login, My events, settings page (details, toggles, roster, log, roles), messages, polls.
 7. Potluck Google Sheet and the bring-something reminder.
@@ -119,5 +128,5 @@ refresh token. Hosting: one small always-on box with a persistent disk.
   `npm run db:generate -- --name <change>`.
 - `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows.
 - `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
-  `text.ts` user-facing wording, `board.ts` the #events board, `forum.ts` #event-forum posts.
+  `text.ts` user-facing wording, `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `checks.ts` startup checklist.
 - `npm test` (vitest), `npm run typecheck`, `npm run dev` (tsx watch).

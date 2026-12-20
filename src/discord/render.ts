@@ -11,6 +11,7 @@ import {
 import type { EventRow } from '../db/schema.js';
 import type { Roster, RsvpService } from '../rsvp/service.js';
 import { boardDate, discordTs, shortDate } from '../util/time.js';
+import { repeatLabel } from '../events/recurrence.js';
 
 export const ACCENT = 0x5865f2;
 
@@ -178,4 +179,41 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
   else if (event.status === 'finished') lines.push('', 'This event is over. Thanks for coming!');
   else lines.push('', `Everyone Going gets added here. Sign up on the [Discord event](https://discord.com/events/${event.guildId}/${event.discordEventId}) or in #events.`);
   return lines.join('\n').slice(0, 2000);
+}
+
+/** How many user mentions go in one reminder message (Discord allows 100 and 2000 chars). */
+export const MENTIONS_PER_MESSAGE = 80;
+
+/**
+ * #event-reminders post, like the old bot:
+ *   ### Title starts in an hour
+ *   🗓️ 11:00 AM · South Reno WinCo
+ *   @a @b @c
+ * Returns one message per chunk of mentions; the header only goes on the first.
+ */
+export function reminderMessages(event: EventRow, kind: 'hour' | 'start', goingIds: string[]): string[] {
+  const head = [
+    `### ${escapeMarkdown(event.title)} ${kind === 'hour' ? 'starts in an hour' : 'is starting now'}`,
+    `🗓️ ${discordTs(event.startAt, 't')}${event.location ? ` · ${event.location}` : ''}`,
+  ].join('\n');
+  const chunks: string[][] = [];
+  for (let i = 0; i < goingIds.length; i += MENTIONS_PER_MESSAGE) chunks.push(goingIds.slice(i, i + MENTIONS_PER_MESSAGE));
+  if (chunks.length === 0) return [head];
+  return chunks.map((ids, i) => {
+    const mentions = ids.map((id) => `<@${id}>`).join(' ');
+    return i === 0 ? `${head}\n\n${mentions}` : mentions;
+  });
+}
+
+/**
+ * #past-events line:
+ *   **Title** - Sun 12/13 10pm (weekly) 📍 TBD 💬 #post · 7 👥 __David__, Jordan, Larry
+ */
+export function pastEventLine(ctx: RenderCtx, event: EventRow): string {
+  const roster = ctx.rsvp.roster(event);
+  const parts = [`**${escapeMarkdown(event.title)}** - ${boardDate(event.startAt, ctx.timezone)}${repeatLabel(event.repeat)}`];
+  if (event.location) parts.push(`📍 ${event.location}`);
+  if (event.forumThreadId) parts.push(`💬 <#${event.forumThreadId}>`);
+  const line = `${parts.join(' ')} · ${goingCount(event, roster)} 👥 ${names(ctx, event, roster.going) || 'nobody'}`;
+  return line.slice(0, 2000);
 }
