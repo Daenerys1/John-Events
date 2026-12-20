@@ -13,10 +13,13 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
 2. **Invite it.** OAuth2 → URL Generator → scopes `bot`; permissions: View Channels, Send Messages,
    Read Message History, Manage Events, Create Events, Send Messages in Threads, Create Public Threads, Manage Threads,
    Pin Messages, Create Polls. Open the URL and pick your **test** server.
-3. **Channels.** Make `#events` and `#new-events`. Make #events read only for @everyone (the bot still needs Send).
+3. **Channels.** Make `#events` and `#new-events` (text) and `#event-forum` (a **Forum** channel).
+   Make #events read only for @everyone (the bot still needs Send). In #event-forum the bot needs Create Posts,
+   Send Messages in Posts, Manage Threads, Add Reactions, and Manage Channels so it can create the
+   `open` / `full` / `finished` / `cancelled` tags (or make those four tags yourself and skip Manage Channels).
 4. **Config.** Turn on Developer Mode (User Settings → Advanced), right click to Copy ID, then:
    ```sh
-   cp .env.example .env   # fill in DISCORD_TOKEN, GUILD_ID, EVENTS_CHANNEL_ID, NEW_EVENTS_CHANNEL_ID
+   cp .env.example .env   # fill in DISCORD_TOKEN, GUILD_ID, EVENTS_CHANNEL_ID, NEW_EVENTS_CHANNEL_ID, FORUM_CHANNEL_ID
    ```
 5. **Run.**
    ```sh
@@ -45,6 +48,10 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
 - Mark Interested from another account → DM + listed as Going. Fill the cap → next person is waitlisted.
   Press Leave → the first waitlisted person moves up and gets a DM.
 - Details shows the private signup card.
+- Each event gets a post in #event-forum named `Title — 1/15 6pm`, tagged `open`. Going people are added to it.
+  Fill the cap and it becomes `[Full] …` tagged `full` (Discord only allows about 2 renames per 10 minutes, so a
+  quick full/not-full flip can take a few minutes to show). Cancel the event and it gets the `cancelled` tag.
+- Events that existed before you set `FORUM_CHANNEL_ID` get their post when the bot restarts.
 
 ## Dev
 

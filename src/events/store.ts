@@ -75,6 +75,10 @@ export class EventStore {
     return this.db.update(events).set({ status }).where(eq(events.id, id)).returning().get();
   }
 
+  setForumThread(id: number, threadId: string): EventRow {
+    return this.db.update(events).set({ forumThreadId: threadId }).where(eq(events.id, id)).returning().get();
+  }
+
   setNewEventsMessage(id: number, messageId: string) {
     this.db.update(events).set({ newEventsMessageId: messageId }).where(eq(events.id, id)).run();
   }

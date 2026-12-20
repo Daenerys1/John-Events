@@ -10,7 +10,7 @@ import {
 } from 'discord.js';
 import type { EventRow } from '../db/schema.js';
 import type { Roster, RsvpService } from '../rsvp/service.js';
-import { boardDate, discordTs } from '../util/time.js';
+import { boardDate, discordTs, shortDate } from '../util/time.js';
 
 export const ACCENT = 0x5865f2;
 
@@ -153,4 +153,29 @@ export function signupCard(ctx: RenderCtx, event: EventRow): ContainerBuilder {
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(head.join('\n').slice(0, 1900)))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(body.join('\n').slice(0, 1900)))
     .addActionRowComponents(rsvpButtons(event.id, false));
+}
+
+/** Forum post title, e.g. "Board game night — 1/15 6pm" or "[Full] Board game night — 1/15 6pm". Max 100 chars. */
+export function forumThreadName(event: EventRow, full: boolean, timezone: string): string {
+  const prefix = full && (event.status === 'scheduled' || event.status === 'active') ? '[Full] ' : '';
+  const suffix = ` — ${shortDate(event.startAt, timezone)}`;
+  const room = 100 - prefix.length - suffix.length;
+  const title = event.title.length > room ? event.title.slice(0, room - 1) + '…' : event.title;
+  return prefix + title + suffix;
+}
+
+/** First message of the forum post. Mentions render but never ping (allowedMentions is empty). */
+export function forumStarter(ctx: RenderCtx, event: EventRow): string {
+  const when = event.endAt
+    ? `${discordTs(event.startAt, 'F')} – ${discordTs(event.endAt, 't')}`
+    : discordTs(event.startAt, 'F');
+  const lines = [`**${escapeMarkdown(event.title)}**`];
+  if (event.description) lines.push(event.description.slice(0, 1200));
+  lines.push('', `🗓️ ${when}`);
+  if (event.location) lines.push(`📍 ${event.location}`);
+  lines.push(`**Host:** <@${event.hostId}>`);
+  if (event.status === 'cancelled') lines.push('', '❌ **This event was cancelled.**');
+  else if (event.status === 'finished') lines.push('', 'This event is over. Thanks for coming!');
+  else lines.push('', `Everyone Going gets added here. Sign up on the [Discord event](https://discord.com/events/${event.guildId}/${event.discordEventId}) or in #events.`);
+  return lines.join('\n').slice(0, 2000);
 }

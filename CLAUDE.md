@@ -13,7 +13,7 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 - **Never commit secrets.** Token and IDs come from env vars; `.env.example` lists them.
 - Test in a test server before the main server.
 - Bot permissions needed: View Channels, Send Messages, Read Message History, Create Public Threads / Send in Threads,
-  Manage Threads (forum tags, rename), Pin Messages, Create Polls, Create Events + Manage Events.
+  Manage Threads (forum tags, rename), Manage Channels on #event-forum (only to create the four tags; or make them by hand), Pin Messages, Create Polls, Create Events + Manage Events.
 
 ## How it's triggered
 
@@ -99,7 +99,10 @@ refresh token. Hosting: one small always-on box with a persistent disk.
 1. ✅ Skeleton: project setup, database, bot that listens for scheduled event and Interested changes.
 2. ✅ RSVPs: signup card, Join/Maybe/Leave/Details, private replies, signup DM, caps, waitlist, promotion DM.
    (The #events board and #new-events post landed here too.)
-3. Channels: forum post per event with tags and [Full], adding Going people to the thread.
+3. ✅ Channels: forum post per event with tags and [Full], adding Going people to the thread
+   (`src/discord/forum.ts`; optional `FORUM_CHANNEL_ID`). Startup sync opens a post for any upcoming event missing one.
+   Thread renames are rate limited by Discord (~2 per 10 min), so forum syncs are queued per event and only edit changes.
+   People who leave or switch to Maybe are not removed from the thread.
 4. Timers: reminders (1h before and at start), #past-events archive, recurring reset.
 5. #event-management panel and admin powers, including name overrides.
 6. Website: login, My events, settings page (details, toggles, roster, log, roles), messages, polls.
@@ -113,5 +116,5 @@ refresh token. Hosting: one small always-on box with a persistent disk.
   `npm run db:generate -- --name <change>`.
 - `src/rsvp/service.ts` all RSVP rules (pure DB logic, unit tested). `src/events/store.ts` event rows.
 - `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
-  `text.ts` user-facing wording, `board.ts` the #events board.
+  `text.ts` user-facing wording, `board.ts` the #events board, `forum.ts` #event-forum posts.
 - `npm test` (vitest), `npm run typecheck`, `npm run dev` (tsx watch).
