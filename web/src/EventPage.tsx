@@ -24,8 +24,6 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
       if (r && typeof r === 'object' && 'event' in (r as object)) setD(r as unknown as Detail);
       const msg = done?.(r);
       if (msg) setNotice(msg);
-      const warning = (r as unknown as { warning?: string } | undefined)?.warning;
-      if (warning) setError(warning);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -460,7 +458,9 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
                 className="narrow"
                 type="number"
                 min={1}
+                max={e.cap ?? undefined}
                 placeholder="no limit"
+                key={`${r.id}-${r.cap}`}
                 defaultValue={r.cap ?? ''}
                 onBlur={(x) => {
                   const v = x.target.value === '' ? null : Number(x.target.value);
@@ -488,7 +488,7 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
         }}
       >
         <input className="grow" placeholder="New role, e.g. Setup (6:00)" maxLength={80} value={name} onChange={(x) => setName(x.target.value)} required />
-        <input className="narrow" type="number" min={1} placeholder="limit" value={cap} onChange={(x) => setCap(x.target.value)} />
+        <input className="narrow" type="number" min={1} max={e.cap ?? undefined} placeholder={e.cap ? `limit (max ${e.cap})` : 'limit'} value={cap} onChange={(x) => setCap(x.target.value)} />
         <button type="submit">Add</button>
       </form>
     </Section>
@@ -510,6 +510,8 @@ function MessagePeople({ d, run }: { d: Detail; run: Run }) {
   const [multi, setMulti] = useState(false);
   const who = maybe ? 'going+maybe' : 'going';
   const count = d.roster.going.length + (maybe ? d.roster.maybe.length : 0);
+  // A forum post still makes sense with nobody to tag; DMs need someone to go to.
+  const nobody = how === 'dm' && count === 0;
   const done = (r: { report: SendReport }) =>
     `Sent ${r.report.where === 'DMs' ? `as DMs to ${r.report.tagged - r.report.failed} people` : `in the forum post, tagging ${r.report.tagged} people`}${
       r.report.failed ? ` (${r.report.failed} have DMs turned off)` : ''
@@ -522,8 +524,15 @@ function MessagePeople({ d, run }: { d: Detail; run: Run }) {
         <label className="inline">
           <input type="checkbox" checked={maybe} onChange={(x) => setMaybe(x.target.checked)} /> add Maybe
         </label>{' '}
-        <span className="muted">({count} people)</span>
+        <span className="muted">({count} {count === 1 ? 'person' : 'people'})</span>
       </div>
+      {count === 0 && (
+        <p className="muted small">
+          {how === 'dm'
+            ? 'Nobody is signed up yet, so there’s no one to DM. Send it in the forum post instead.'
+            : 'Nobody is signed up yet, so it’ll post in the forum without tagging anyone.'}
+        </p>
+      )}
       <div>
         How:{' '}
         <label className="inline">
@@ -584,7 +593,7 @@ function MessagePeople({ d, run }: { d: Detail; run: Run }) {
             />
           </label>
           {audience}
-          <button className="primary" type="submit" disabled={count === 0}>
+          <button className="primary" type="submit" disabled={nobody}>
             Send
           </button>
         </form>
@@ -632,7 +641,7 @@ function MessagePeople({ d, run }: { d: Detail; run: Run }) {
           </div>
           {audience}
           <p className="muted small">Discord counts the votes.</p>
-          <button className="primary" type="submit" disabled={count === 0}>
+          <button className="primary" type="submit" disabled={nobody}>
             Send poll
           </button>
         </form>
