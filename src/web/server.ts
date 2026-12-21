@@ -203,7 +203,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       signupsOpen: e.signupsOpen,
       repeat: e.repeat,
       going: r.going.length,
-      cap: e.cap,
+      cap: rsvp.capOf(e),
       hostId: e.hostId,
     };
   };
@@ -249,6 +249,8 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         whenInput: start.toFormat("yyyy-MM-dd'T'HH:mm"),
         timezone: tz,
         cap: e.cap,
+        effectiveCap: rsvp.capOf(e),
+        rolesSetCap: rsvp.rolesSetCap(e),
         repeat: e.repeat,
         discordRepeats,
         allowedRoles: allowed,
@@ -338,7 +340,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
           // Counts and your status only mean something for the date people are signing up for.
           going: projected ? null : r.going.length,
           maybe: projected ? null : r.maybe.length,
-          cap: e.cap,
+          cap: rsvp.capOf(e),
           mine: projected ? null : mine,
           canManage: me.isMod || me.id === e.hostId,
           discordUrl: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
@@ -619,23 +621,17 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     },
   );
 
-  // Roles
-  /** A role can't hold more people than the event has places. */
-  const checkRoleCap = (e: EventRow, cap: number | null | undefined) => {
-    if (cap != null && e.cap != null && cap > e.cap) {
-      throw new UserError(`A role can’t have more people than the event’s RSVP limit (${e.cap}). Set the role to ${e.cap} or less, or raise the RSVP limit first.`);
-    }
-  };
+  // Roles. With roles on, the role limits set the event's total (see RsvpService.capOf), so there's no
+  // "role can't exceed the RSVP limit" rule anymore.
   app.post(
     '/api/events/:id/roles',
     async (req: FastifyRequest<{ Params: { id: string }; Body: { name: string; cap?: number | null; countsTowardGoing?: boolean } }>, reply) => {
       const ok = managed(req, reply);
       if (!ok) return;
       const input = roleInput(req.body);
-      checkRoleCap(ok.e, input.cap);
       rsvp.roles.create(ok.e.id, { name: input.name!, cap: input.cap ?? null, countsTowardGoing: input.countsTowardGoing ?? true });
       store.log(ok.e.id, `added the role ${input.name}`, 'web', ok.me.id);
-      await actions.refresh(ok.e);
+      await actions.promoteAndRefresh(ok.e);
       return detail(ok.e, ok.me);
     },
   );
@@ -651,10 +647,9 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       const role = rsvp.roles.get(Number(req.params.roleId));
       if (!role || role.eventId !== ok.e.id) return reply.code(404).send({ error: 'No such role.' });
       const input = roleInput(req.body, true);
-      checkRoleCap(ok.e, input.cap);
       rsvp.roles.update(role.id, input);
       store.log(ok.e.id, `changed the role ${role.name}`, 'web', ok.me.id);
-      await actions.refresh(ok.e);
+      await actions.promoteAndRefresh(ok.e);
       return detail(ok.e, ok.me);
     },
   );
@@ -666,7 +661,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     if (!role || role.eventId !== ok.e.id) return reply.code(404).send({ error: 'No such role.' });
     rsvp.roles.delete(role.id);
     store.log(ok.e.id, `removed the role ${role.name}`, 'web', ok.me.id);
-    await actions.refresh(ok.e);
+    await actions.promoteAndRefresh(ok.e);
     return detail(ok.e, ok.me);
   });
 

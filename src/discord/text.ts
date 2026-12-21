@@ -48,3 +48,6 @@ export function promotedDm(title: string): string {
 
 /** Under signup confirmations, above the Add to Google / Apple Calendar buttons. */
 export const CALENDAR_HINT = '📅 Want it in your calendar? Tap a button below.';
+
+/** Under the Join confirmation when the event has roles to pick (Players / Audience…). */
+export const ROLE_HINT = 'Pick your role below. You can also pick or change it later in the event thread.';

@@ -184,6 +184,18 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
     sign up (role select) or "Who can sign up" in the website's Settings (`POST /api/events/:id/gate`, `GET /api/roles`).
     Card and thread starter show "🔒 Only @Role can sign up" (role mentions, never pinged).
 
+11. ✅ Pick-your-role signups (upgrade of step 6 roles; poker night = Player 8 + Audience 10):
+    - Roles that count toward Going are "what you come as": you hold one at a time, picking another swaps
+      (`RoleService.pick` → taken / switched / dropped / full). Roles "separate from Going" are extra jobs and stack.
+    - Full role = pick refused with the roles still open (no per-role waitlist). Picking a role when the event itself
+      is full puts you on the event waitlist without holding the role.
+    - Totals (`RsvpService.capOf`): roles off → the RSVP limit. Roles on (with a counting role) → the role limits add
+      up (8 + 10 = 18), or no limit if any counting role is unlimited; the RSVP limit is ignored (disabled on the site).
+      Role/role-toggle changes promote from the waitlist (`EventActions.promoteAndRefresh`).
+    - "🎭 Pick your role" menu (`roleSelect` / `roleRow` in render.ts) under the Join reply and the signup DM (when the
+      person hasn't picked), on the Details card, and in the thread starter. The starter shows
+      "🎭 **Player** 5/8 · **Audience** 3/10" and groups Going by role, then "Going, no role picked yet".
+
 ## Hosting
 
 Free, on a volunteer's always-on Windows PC (`docs/hosting-windows.md`). `deploy/windows/setup.ps1` (admin) builds,

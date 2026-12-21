@@ -208,15 +208,18 @@ describe('API', () => {
     expect(ctx.bridge.handleResult).not.toHaveBeenCalled();
   });
 
-  it('a role can not hold more people than the event has places', async () => {
+  it('with roles on, the role limits set the total and the RSVP limit is ignored', async () => {
     ctx.store.applyEdit(ctx.e, { title: ctx.e.title, description: '', location: 'Glass Die', startAt: ctx.e.startAt, endAt: ctx.e.endAt, cap: 5 });
-    let r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Setup', cap: 6 } });
-    expect(r.statusCode).toBe(400);
-    expect(r.json().error).toMatch(/RSVP limit \(5\)/);
-    r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Setup', cap: 5 } });
-    const id = r.json().roles[0].id;
-    r = await ctx.app.inject({ method: 'PATCH', url: `/api/events/${ctx.e.id}/roles/${id}`, headers: as(HOST), payload: { cap: 9 } });
-    expect(r.statusCode).toBe(400);
+    await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/settings`, headers: as(HOST), payload: { rolesEnabled: true } });
+    let r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Player', cap: 8 } });
+    expect(r.statusCode).toBe(200); // bigger than the old RSVP limit of 5 is fine now
+    r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Audience', cap: 10 } });
+    expect(r.json().event).toMatchObject({ effectiveCap: 18, rolesSetCap: true });
+    const audience = r.json().roles[1].id;
+    r = await ctx.app.inject({ method: 'PATCH', url: `/api/events/${ctx.e.id}/roles/${audience}`, headers: as(HOST), payload: { cap: null } });
+    expect(r.json().event.effectiveCap).toBeNull(); // an unlimited role = no total
+    r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/settings`, headers: as(HOST), payload: { rolesEnabled: false } });
+    expect(r.json().event).toMatchObject({ effectiveCap: 5, rolesSetCap: false }); // back to the RSVP limit
   });
 
   it('DMs need someone to send to; the forum post works with nobody', async () => {

@@ -320,8 +320,20 @@ export class EventActions {
       row = this.store.setFlag(row.id, key, v);
       this.store.log(e.id, `changed ${names[key]}: ${e[key] ? 'on' : 'off'} → ${v ? 'on' : 'off'}`, via, actorId);
     }
-    if (row !== e) await this.bridge.afterChange(row);
+    if (row !== e) {
+      // Roles on/off can change how many fit (role limits take over), so promote from the waitlist if there's room.
+      if (t.rolesEnabled !== undefined) await this.promoteAndRefresh(row);
+      else await this.bridge.afterChange(row);
+    }
     return row;
+  }
+
+  /** After something that can change the total (role limits, roles on/off): move waitlisted people up, then redraw. */
+  async promoteAndRefresh(e: EventRow) {
+    const row = this.rsvp.getEvent(e.id) ?? e;
+    const promoted = this.rsvp.promote(row);
+    await this.bridge.handleResult(row, { outcome: 'already', promoted, changed: promoted.length > 0 });
+    await this.bridge.afterChange(this.rsvp.getEvent(e.id) ?? row);
   }
 
   // ---------------------------------------------------------------- potluck

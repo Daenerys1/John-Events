@@ -33,8 +33,8 @@ import type { Directory, Member } from '../web/server.js';
 import { GoogleSheets } from '../google/sheets.js';
 import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit, type NewDiscordEvent } from './actions.js';
 import { repeatFromDiscord } from '../events/recurrence.js';
-import { boardPages, calendarRow, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
-import { CALENDAR_HINT, buttonReply, interestedDm, promotedDm } from './text.js';
+import { boardPages, calendarRow, roleRow, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
+import { CALENDAR_HINT, ROLE_HINT, buttonReply, interestedDm, promotedDm } from './text.js';
 import { eventIcsSig } from '../web/session.js';
 import { allowedRoles, orList, passesGate } from '../events/gate.js';
 
@@ -292,7 +292,7 @@ export class EventBot {
     const displayName = await this.displayName(user);
     const res = this.rsvp.join(event, { userId: user.id, displayName, source: 'interested' });
     const dm = interestedDm(res.outcome, event.title);
-    if (dm) await this.dm(user.id, this.withCalendar(dm, event, res.outcome));
+    if (dm) await this.dm(user.id, this.withCalendar(dm, event, res.outcome, user.id));
     await this.handleResult(event, res, user.id);
   }
 
@@ -343,8 +343,15 @@ export class EventBot {
     // A fresh signup gets the calendar buttons with its confirmation.
     const signedUp = res.changed && (res.outcome === 'going' || res.outcome === 'waitlist' || res.outcome === 'maybe');
     await i.reply({
-      content: buttonReply(res.outcome, event.title) + (signedUp ? `\n${CALENDAR_HINT}` : ''),
-      components: signedUp ? calendarRow(this.ctx, event) : [],
+      content:
+        buttonReply(res.outcome, event.title) +
+        (res.outcome === 'going' && this.pickedNoRole(event, i.user.id) ? `\n🎭 ${ROLE_HINT}` : '') +
+        (signedUp ? `\n${CALENDAR_HINT}` : ''),
+      components: [
+        // Going (or waitlisted) with roles on: pick what you're coming as right away.
+        ...(res.outcome === 'going' && this.pickedNoRole(event, i.user.id) ? roleRow(this.ctx, this.rsvp.getEvent(event.id) ?? event) : []),
+        ...(signedUp ? calendarRow(this.ctx, event) : []),
+      ],
       flags: MessageFlags.Ephemeral,
     });
     await this.handleResult(event, res, i.user.id);
@@ -364,24 +371,41 @@ export class EventBot {
       await i.reply({ content: await this.gateMessage(event, 'button'), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
       return;
     }
-    const result = this.rsvp.roles.toggle(roleId, i.user.id);
+    const { result, from } = this.rsvp.roles.pick(roleId, i.user.id);
     const name = `**${escapeMarkdown(role.name)}**`;
     if (result === 'full') {
-      await i.reply({ content: `${name} is full.`, flags: MessageFlags.Ephemeral });
+      const others = this.rsvp.roles
+        .list(event.id)
+        .filter((r) => r.id !== roleId && (r.cap == null || r.userIds.length < r.cap))
+        .map((r) => `**${escapeMarkdown(r.name)}**`);
+      await i.reply({
+        content: `${name} is full (${role.cap}/${role.cap}).${others.length ? ` Still open: ${orList(others)}.` : ''} If someone drops it, you can pick it then.`,
+        flags: MessageFlags.Ephemeral,
+      });
       return;
     }
-    this.store.log(event.id, `${result === 'taken' ? 'took' : 'dropped'} the role ${role.name}`, 'discord', i.user.id);
+    this.store.log(
+      event.id,
+      result === 'dropped' ? `dropped the role ${role.name}` : from ? `switched role ${from} → ${role.name}` : `took the role ${role.name}`,
+      'discord',
+      i.user.id,
+    );
     let extra = '';
-    if (result === 'taken' && role.countsTowardGoing) {
+    if (result !== 'dropped' && role.countsTowardGoing) {
       const displayName = i.inCachedGuild() ? i.member.displayName : (i.user.globalName ?? i.user.username);
       const res = this.rsvp.join(event, { userId: i.user.id, displayName, source: 'button' });
-      if (res.outcome === 'going' || res.outcome === 'waitlist') extra = ` ${buttonReply(res.outcome, event.title)}`;
+      if (res.outcome === 'waitlist' && res.changed) {
+        // The event itself is full: don't hold a role spot from the waitlist.
+        this.rsvp.roles.dropAll(event.id, i.user.id);
+        extra = ` ${buttonReply(res.outcome, event.title)} Pick your role again once you're in.`;
+      } else if (res.outcome === 'going' || res.outcome === 'waitlist') {
+        extra = ` ${buttonReply(res.outcome, event.title)}`;
+      }
       await this.handleResult(event, res, i.user.id);
     }
-    await i.reply({
-      content: `${result === 'taken' ? `You took ${name}.` : `You dropped ${name}.`}${extra}`,
-      flags: MessageFlags.Ephemeral,
-    });
+    const said =
+      result === 'dropped' ? `You dropped ${name}.` : from ? `You switched from **${escapeMarkdown(from)}** to ${name}.` : `You're ${name}!`;
+    await i.reply({ content: `${said}${extra}`, flags: MessageFlags.Ephemeral });
     await this.afterChange(this.rsvp.getEvent(event.id) ?? event);
   }
 
@@ -475,9 +499,13 @@ export class EventBot {
   }
 
   /** Signup DMs carry the Add to Google / Apple Calendar buttons. */
-  private withCalendar(text: string, event: EventRow, outcome: string): MessageCreateOptions {
+  private withCalendar(text: string, event: EventRow, outcome: string, userId: string): MessageCreateOptions {
     if (outcome !== 'going' && outcome !== 'waitlist') return { content: text };
-    return { content: `${text}\n\n${CALENDAR_HINT}`, components: calendarRow(this.ctx, event) };
+    const roles = outcome === 'going' && this.pickedNoRole(event, userId) ? roleRow(this.ctx, event) : [];
+    return {
+      content: `${text}${roles.length ? `\n\n🎭 ${ROLE_HINT}` : ''}\n\n${CALENDAR_HINT}`,
+      components: [...roles, ...calendarRow(this.ctx, event)],
+    };
   }
 
   private async dm(userId: string, message: string | MessageCreateOptions): Promise<boolean> {
@@ -561,6 +589,13 @@ export class EventBot {
     const d = await g.scheduledEvents.fetch(e.discordEventId);
     if (d.status === GuildScheduledEventStatus.Scheduled) await d.setStatus(GuildScheduledEventStatus.Active);
     await d.setStatus(GuildScheduledEventStatus.Completed);
+  }
+
+  /** Roles are on and this person hasn't picked a role that counts toward Going yet. */
+  private pickedNoRole(event: EventRow, userId: string): boolean {
+    if (!event.rolesEnabled) return false;
+    const roles = this.rsvp.roles.list(event.id).filter((r) => r.countsTowardGoing);
+    return roles.length > 0 && !roles.some((r) => r.userIds.includes(userId));
   }
 
   // ---------------------------------------------------------------- role gate
@@ -687,7 +722,7 @@ export class EventBot {
       });
       if (!quiet) {
         const dm = interestedDm(res.outcome, fresh.title);
-        if (dm) await this.dm(id, this.withCalendar(dm, fresh, res.outcome));
+        if (dm) await this.dm(id, this.withCalendar(dm, fresh, res.outcome, id));
       }
       if (res.outcome === 'going') this.forum.addGoing(fresh, [id]);
       await this.notifyPromoted(fresh, res.promoted);
