@@ -219,6 +219,14 @@ through Tailscale Funnel (`tailscale funnel --bg 3000`, owner's tailnet, machine
 PID + mtime refreshed every minute) makes a second copy exit, and `bot.ps1 status` lists stray copies. `.env` overrides
 leftover environment variables (`dotenv` with `override: true`).
 
+**Hetzner / any Ubuntu server** (`docs/hosting-hetzner.md`, decided Dec 21: fixed price, friend pays; US Hetzner got
+~3x pricier in June 2026, so the guide recommends an EU CX23): `deploy/linux/setup.sh` (root, `--restore <zip>`,
+`--domain <name>`) installs Node 24 + Caddy (auto HTTPS reverse proxy to `127.0.0.1:PORT`, falls back to
+`<ip>.sslip.io`), ufw 22/80/443, unattended upgrades, a `johnevents` system user and a `john-events` systemd service
+(code in `/opt/john-events`). `john-events` command (`deploy/linux/bot.sh`) = status/logs/start/stop/restart/update/
+backup/domain/uninstall; backup zips use the same layout as `bot.ps1 backup` (`.env` + `events.sqlite`), so they move
+both ways.
+
 ## Code map
 
 - `src/index.ts` entry. `src/config.ts` env. `src/db/backup.ts` daily backups. `deploy/windows/` hosting scripts.
