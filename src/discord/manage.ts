@@ -30,7 +30,7 @@ import { MAX_ALLOWED_ROLES, allowedRoles, orList } from '../events/gate.js';
 import { isLive, type EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
-import { parseWhen } from '../util/parseWhen.js';
+import { formatWhenRange, parseWhenRange } from '../util/parseWhen.js';
 import { boardDate } from '../util/time.js';
 import { ACCENT, eventLines, type RenderCtx } from './render.js';
 import { NEW_EVENT_HOURS, UserError, type Audience, type EventActions } from './actions.js';
@@ -237,8 +237,9 @@ export class Management {
     const whenText = i.fields.getTextInputValue('when');
     const capText = i.fields.getTextInputValue('cap').trim();
     const description = i.fields.getTextInputValue('about');
-    const startAt = parseWhen(whenText, this.ctx.timezone);
-    if (startAt == null) return this.say(i, `Couldn't read **${escapeMarkdown(whenText)}** as a date. Try like \`7/11 8pm\`.`);
+    const when = parseWhenRange(whenText, this.ctx.timezone);
+    if (when == null) return this.say(i, `Couldn't read **${escapeMarkdown(whenText)}** as a date. Try like \`7/11 8pm\` or \`7/11 8pm-11pm\`. Nothing was made.`);
+    const { startAt, endAt } = when;
     let cap: number | null = null;
     if (capText && !/^no( limit)?$/i.test(capText)) {
       cap = Number(capText);
@@ -249,12 +250,12 @@ export class Management {
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     try {
       const row = await this.actions.create(
-        { title: i.fields.getTextInputValue('title'), description, location: i.fields.getTextInputValue('where'), startAt, cap },
+        { title: i.fields.getTextInputValue('title'), description, location: i.fields.getTextInputValue('where'), startAt, endAt, cap },
         i.user.id,
       );
       await i.editReply({
         content:
-          `Made ${b(row.title)} 🎉 You're the host. It's on #events now; change the length or add a picture on the Discord event itself.\n\n` +
+          `Made ${b(row.title)} 🎉 You're the host. It runs **${escapeMarkdown(formatWhenRange(row.startAt, row.endAt, this.ctx.timezone))}**; change it with Edit. It's on #events now.\n\n` +
           '**Does it repeat?**',
         components: [
           new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
@@ -303,8 +304,8 @@ export class Management {
         new LabelBuilder().setLabel('Title').setTextInputComponent(input('title')),
         new LabelBuilder()
           .setLabel('When')
-          .setDescription(`Like 7/11 8pm or 12/24 6:30pm (Pacific). Lasts ${NEW_EVENT_HOURS} hours; change it on Discord.`)
-          .setTextInputComponent(input('when', TextInputStyle.Short, 40)),
+          .setDescription(`Like 7/11 8pm, or with an end: 7/11 8pm-11pm (Pacific). No end = ${NEW_EVENT_HOURS} hours.`)
+          .setTextInputComponent(input('when', TextInputStyle.Short, 60)),
         new LabelBuilder().setLabel('Where').setTextInputComponent(input('where', TextInputStyle.Short, 100, false)),
         new LabelBuilder()
           .setLabel('RSVP limit')
@@ -362,7 +363,7 @@ export class Management {
   // ---- modals
 
   private editModal(e: EventRow) {
-    const date = boardDate(e.startAt, this.ctx.timezone).replace(/^\w+ /, ''); // "1/15 6pm"
+    const date = formatWhenRange(e.startAt, e.endAt, this.ctx.timezone); // "1/15 6pm-9pm"
     const input = (id: string, value: string, style = TextInputStyle.Short, max = 100, required = true) =>
       new TextInputBuilder().setCustomId(id).setStyle(style).setMaxLength(max).setRequired(required).setValue(value);
     return new ModalBuilder()
@@ -372,8 +373,8 @@ export class Management {
         new LabelBuilder().setLabel('Title').setTextInputComponent(input('title', e.title)),
         new LabelBuilder()
           .setLabel('When')
-          .setDescription('Like 7/11 8pm or 12/24 6:30pm (Pacific). Keeps the same length.')
-          .setTextInputComponent(input('when', date, TextInputStyle.Short, 40)),
+          .setDescription('Like 7/11 8pm-11pm (Pacific). Leave the end off to keep the same length.')
+          .setTextInputComponent(input('when', date, TextInputStyle.Short, 60)),
         new LabelBuilder().setLabel('Where').setTextInputComponent(input('where', e.location, TextInputStyle.Short, 100, false)),
         new LabelBuilder()
           .setLabel('RSVP limit')
@@ -542,10 +543,11 @@ export class Management {
     const whenText = i.fields.getTextInputValue('when');
     const capText = i.fields.getTextInputValue('cap').trim();
     const description = i.fields.getTextInputValue('about');
-    const startAt = parseWhen(whenText, this.ctx.timezone, e.startAt);
-    if (startAt == null) {
-      return this.say(i, `Couldn't read **${escapeMarkdown(whenText)}** as a date. Try like \`7/11 8pm\`. Nothing was changed.`);
+    const when = parseWhenRange(whenText, this.ctx.timezone, e.startAt);
+    if (when == null) {
+      return this.say(i, `Couldn't read **${escapeMarkdown(whenText)}** as a date. Try like \`7/11 8pm\` or \`7/11 8pm-11pm\`. Nothing was changed.`);
     }
+    const { startAt, endAt } = when;
     let cap: number | null = null;
     if (capText && !/^no( limit)?$/i.test(capText)) {
       cap = Number(capText);
@@ -556,7 +558,7 @@ export class Management {
     await i.deferReply({ flags: MessageFlags.Ephemeral });
     const { row } = await this.actions.edit(
       e,
-      { title: i.fields.getTextInputValue('title'), description, location: i.fields.getTextInputValue('where'), startAt, cap },
+      { title: i.fields.getTextInputValue('title'), description, location: i.fields.getTextInputValue('where'), startAt, endAt, cap },
       i.user.id,
       'discord',
     );

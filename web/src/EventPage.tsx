@@ -107,6 +107,7 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
                   description: f.description,
                   location: f.location,
                   when: f.when,
+                  ends: f.ends,
                   cap: f.cap === '' ? null : Number(f.cap),
                   repeat: e.discordRepeats ? e.repeat : f.repeat || null,
                 }),
@@ -123,7 +124,21 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
           </label>
           <label>
             When <span className="muted">({e.timezone.replace('_', ' ')})</span>
-            <input type="datetime-local" value={f.when} required onChange={(x) => setF({ ...f, when: x.target.value })} />
+            <input
+              type="datetime-local"
+              value={f.when}
+              required
+              onChange={(x) => {
+                // Moving the start moves the end with it, keeping the length.
+                const shift = Date.parse(x.target.value) - Date.parse(f.when);
+                const ends = Number.isFinite(shift) ? toLocalInput(Date.parse(f.ends) + shift) : f.ends;
+                setF({ ...f, when: x.target.value, ends });
+              }}
+            />
+          </label>
+          <label>
+            Ends <span className="muted">(new events last 3 hours unless you change it)</span>
+            <input type="datetime-local" value={f.ends} min={f.when} required onChange={(x) => setF({ ...f, ends: x.target.value })} />
           </label>
           <label>
             Where
@@ -201,10 +216,18 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
   );
 }
 
+/** "2027-07-11T20:00" in the browser's clock, for shifting a datetime-local value. */
+function toLocalInput(ms: number) {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function formFrom(d: Detail) {
   return {
     title: d.event.title,
     when: d.event.whenInput,
+    ends: d.event.endsInput,
     location: d.event.location,
     cap: d.event.cap == null ? '' : String(d.event.cap),
     repeat: d.event.repeat ?? '',

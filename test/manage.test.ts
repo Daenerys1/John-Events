@@ -179,7 +179,12 @@ describe('Management actions', () => {
     const [input, hostId, cap] = h.createDiscordEvent.mock.calls[0];
     expect(hostId).toBe('maker');
     expect(cap).toBe(8);
-    expect(input.endAt - input.startAt).toBe(2 * 3_600_000);
+    expect(input.endAt - input.startAt).toBe(3 * 3_600_000); // no end typed = 3 hours
+
+    const ranged = fakeModal(mgmtId('create-submit', 0), 'maker', { ...fields, title: 'Late night', when: `7/12/${year} 10pm-1:30am` }, [P.CreateEvents]);
+    await m.handle(ranged.i);
+    const [rin] = h.createDiscordEvent.mock.calls.at(-1)!;
+    expect(rin.endAt - rin.startAt).toBe(3.5 * 3_600_000);
     expect(ok.replies.at(-1)).toContain('Taco night');
 
     expect(JSON.stringify(ok.replies)).toBeDefined();
@@ -206,7 +211,7 @@ describe('Management actions', () => {
     const past = fakeModal(mgmtId('create-submit', 0), 'maker', { ...fields, when: `7/11/${year - 3} 8pm` }, [P.CreateEvents]);
     await m.handle(past.i);
     expect(past.replies.at(-1)).toContain('past');
-    expect(h.createDiscordEvent).toHaveBeenCalledOnce();
+    expect(h.createDiscordEvent).toHaveBeenCalledTimes(2);
   });
 
   it('Advanced Settings: link for hosts and mods, a polite no for everyone else', async () => {
@@ -274,5 +279,46 @@ describe('Management actions', () => {
     expect(rsvp.nameFor(rsvp.roster(e).going[0])).toBe('Joel');
     expect(rsvp.updateName('u', 'Joel')).toEqual([]); // no change, no redraw
     expect((rsvp as unknown as Record<string, unknown>).setNameOverride).toBeUndefined();
+  });
+});
+
+describe('When with an end time', () => {
+  it('reads ranges, "for", across midnight and keeps plain starts', async () => {
+    const { parseWhenRange, formatWhenRange } = await import('../src/util/parseWhen.js');
+    const now = DateTime.fromISO('2027-01-01T12:00', { zone: tz }).toMillis();
+    const f = (s: string) => {
+      const r = parseWhenRange(s, tz, undefined, now);
+      return r && [DateTime.fromMillis(r.startAt, { zone: tz }).toFormat('M/d HH:mm'), r.endAt && DateTime.fromMillis(r.endAt, { zone: tz }).toFormat('M/d HH:mm')];
+    };
+    expect(f('7/11 8pm')).toEqual(['7/11 20:00', undefined]);
+    expect(f('7/11 8pm-11pm')).toEqual(['7/11 20:00', '7/11 23:00']);
+    expect(f('7/11 8-11pm')).toEqual(['7/11 20:00', '7/11 23:00']);
+    expect(f('7/11 8pm to 11:30pm')).toEqual(['7/11 20:00', '7/11 23:30']);
+    expect(f('7/11 10pm-2am')).toEqual(['7/11 22:00', '7/12 02:00']);
+    expect(f('7/11 8pm for 90m')).toEqual(['7/11 20:00', '7/11 21:30']);
+    expect(f('12/31 9pm - 1/1 2am')).toEqual(['12/31 21:00', '1/1 02:00']);
+    expect(f('7-11 8pm')).toEqual(['7/11 20:00', undefined]);
+    expect(f('nonsense')).toBeNull();
+    const s = DateTime.fromISO('2027-07-11T20:00', { zone: tz }).toMillis();
+    expect(formatWhenRange(s, s + 3 * 3_600_000, tz)).toBe('7/11 8pm-11pm');
+    expect(formatWhenRange(s, s + 6.5 * 3_600_000, tz)).toBe('7/11 8pm-7/12 2:30am');
+  });
+
+  it('Edit sets the end; leaving it off keeps the length', async () => {
+    const { store, rsvp } = (() => {
+      const db = openDb(':memory:');
+      return { store: new EventStore(db), rsvp: new RsvpService(db) };
+    })();
+    const actions = new EventActions({ modRoleIds: [] } as unknown as Config, store, rsvp, {
+      handleResult: vi.fn(async () => {}), editDiscordEvent: vi.fn(async () => {}),
+    } as never);
+    const start = Date.now() + 86_400_000;
+    const e = store.create({ discordEventId: 'x', guildId: 'g', title: 'T', description: '', location: '', startAt: start, endAt: start + 7_200_000, hostId: 'h', status: 'scheduled' });
+    const base = { title: 'T', description: '', location: '', cap: null };
+    let { row } = await actions.edit(e, { ...base, startAt: start, endAt: start + 4 * 3_600_000 }, 'h', 'web');
+    expect(row.endAt! - row.startAt).toBe(4 * 3_600_000);
+    ({ row } = await actions.edit(row, { ...base, startAt: start + 3_600_000 }, 'h', 'web'));
+    expect(row.endAt! - row.startAt).toBe(4 * 3_600_000);
+    await expect(actions.edit(row, { ...base, startAt: start, endAt: start - 60_000 }, 'h', 'web')).rejects.toThrow('end has to be after');
   });
 });

@@ -65,6 +65,7 @@ export interface Detail {
     endAt: number | null;
     when: string;
     whenInput: string;
+    endsInput: string;
     timezone: string;
     cap: number | null;
     effectiveCap: number | null;
@@ -130,7 +131,7 @@ export const api = {
   events: (past = false) => call<EventSummary[]>('GET', `/api/events${past ? '?past=1' : ''}`),
   calendar: (month?: string) => call<CalendarMonth>('GET', `/api/calendar${month ? `?month=${month}` : ''}`),
   event: (id: number) => call<Detail>('GET', `/api/events/${id}`),
-  edit: (id: number, body: { title: string; description: string; location: string; when: string; cap: number | null; repeat: string | null }) =>
+  edit: (id: number, body: { title: string; description: string; location: string; when: string; ends: string; cap: number | null; repeat: string | null }) =>
     call<Detail>('PATCH', `/api/events/${id}`, body),
   settings: (id: number, body: Partial<{ signupsOpen: boolean; notifyHost: boolean; rolesEnabled: boolean; potluckEnabled: boolean }>) =>
     call<Detail>('POST', `/api/events/${id}/settings`, body),
