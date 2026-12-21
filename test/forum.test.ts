@@ -53,7 +53,7 @@ describe('forum', () => {
     for (const u of ['h', 'a', 'w']) rsvp.join(e, { userId: u, displayName: u, source: 'button' });
     rsvp.maybe(e, { userId: 'm', displayName: 'm', source: 'button' });
     const text = forumStarter(ctx, rsvp.getEvent(e.id)!);
-    expect(text).toContain('**2 signed up** — full (2 places)');
+    expect(text).toContain('**2 signed up** — full (2 spots)');
     expect(text).toMatch(/\*\*Going\*\*\n<@h>, <@a>/);
     expect(text).toMatch(/\*\*Maybe\*\*\n<@m>/);
     expect(text).toMatch(/\*\*Waitlist\*\*\n<@w>/);

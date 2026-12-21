@@ -198,6 +198,11 @@ describe('Management actions', () => {
     expect(updates[0].content).toContain('every 2 weeks');
     expect(updates[0].content).toContain('Skip a date');
 
+    const letters = fakeModal(mgmtId('create-submit', 0), 'maker', { ...fields, cap: 'pere' }, [P.CreateEvents]);
+    await m.handle(letters.i);
+    expect(letters.replies.at(-1)).toContain('**pere** isn’t a number');
+    expect(letters.replies.at(-1)).toContain('RSVP limit');
+
     const past = fakeModal(mgmtId('create-submit', 0), 'maker', { ...fields, when: `7/11/${year - 3} 8pm` }, [P.CreateEvents]);
     await m.handle(past.i);
     expect(past.replies.at(-1)).toContain('past');

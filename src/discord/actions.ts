@@ -100,7 +100,7 @@ export interface SendReport {
  * so both behave the same and both write the same log lines.
  */
 export const STARTED_TIME_LOCKED =
-  'This event has already started, so Discord won’t let its time change. You can still edit the title, where, places and about.';
+  'This event has already started, so Discord won’t let its time change. You can still edit the title, where, RSVP limit and about.';
 
 export class EventActions {
   constructor(
@@ -120,7 +120,7 @@ export class EventActions {
     const startAt = Math.abs(input.startAt - e.startAt) < 60_000 ? e.startAt : input.startAt;
     if (startAt !== e.startAt && startAt < Date.now()) throw new UserError('That time is in the past.');
     if (input.cap != null && (!Number.isInteger(input.cap) || input.cap < 1)) {
-      throw new UserError('Places has to be a whole number, or empty for no limit.');
+      throw new UserError('RSVP limit has to be a number, like 10. Leave it empty for no limit.');
     }
     const endAt = e.endAt != null ? startAt + (e.endAt - e.startAt) : null;
     const next = {
@@ -173,7 +173,7 @@ export class EventActions {
     if (title.length > 100) throw new UserError('The title can be at most 100 characters.');
     if (input.startAt < Date.now()) throw new UserError('That time is in the past.');
     if (input.cap != null && (!Number.isInteger(input.cap) || input.cap < 1)) {
-      throw new UserError('Places has to be a whole number, or empty for no limit.');
+      throw new UserError('RSVP limit has to be a number, like 10. Leave it empty for no limit.');
     }
     try {
       return await this.bridge.createDiscordEvent(
@@ -509,7 +509,7 @@ function describeEdit(before: EventRow, after: EventRow): string {
   if (before.title !== after.title) changed.push('title');
   if (before.startAt !== after.startAt) changed.push('time');
   if (before.location !== after.location) changed.push('place');
-  if (before.cap !== after.cap) changed.push(`places: ${before.cap ?? 'no limit'} → ${after.cap ?? 'no limit'}`);
+  if (before.cap !== after.cap) changed.push(`RSVP limit: ${before.cap ?? 'no limit'} → ${after.cap ?? 'no limit'}`);
   if (before.description !== after.description) changed.push('about');
   return changed.length ? `edited ${changed.join(', ')}` : 'saved the details (no changes)';
 }
