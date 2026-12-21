@@ -35,8 +35,10 @@ async function setup() {
     discordRecurs: vi.fn(async () => false),
     editDiscordEvent: vi.fn(async () => {}),
     refreshAll: vi.fn(async () => {}),
-    send: vi.fn(async () => {}),
+    send: vi.fn(async (): Promise<string | void> => 'msg1'),
     dm: vi.fn(async () => true),
+    react: vi.fn(async () => {}),
+    reactors: vi.fn(async (): Promise<string[]> => []),
     displayName: vi.fn(async (id: string) => people[id]?.name ?? id),
   };
   const actions = new EventActions(config, store, rsvp, bridge);
@@ -245,6 +247,28 @@ describe('API', () => {
   it('cancel', async () => {
     const r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/cancel`, headers: as(HOST), payload: { message: 'rain' } });
     expect(r.json().event.status).toBe('cancelled');
+  });
+
+  it('asks Going to confirm: pings each by ID, then shows who reacted', async () => {
+    const url = `/api/events/${ctx.e.id}/confirm`;
+    expect((await ctx.app.inject({ method: 'POST', url, headers: as(HOST) })).statusCode).toBe(400); // only the host is Going
+    ctx.rsvp.join(ctx.e, { userId: RANDO, displayName: 'Rando', source: 'button' });
+    ctx.rsvp.join(ctx.e, { userId: MOD, displayName: 'Mod', source: 'button' });
+    expect((await ctx.app.inject({ method: 'POST', url, headers: as(RANDO) })).statusCode).toBe(403);
+    ctx.bridge.reactors.mockResolvedValue([RANDO]);
+    const r = await ctx.app.inject({ method: 'POST', url, headers: as(HOST) });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().report.tagged).toBe(2);
+    const sends = ctx.bridge.send.mock.calls as unknown as [string, { content: string; allowedMentions: { parse: string[]; users?: string[] } }][];
+    expect(sends[0][1].content).toMatch(/Still coming to Board games/);
+    expect(sends[0][1].allowedMentions).toEqual({ parse: [] });
+    expect(sends[1][1].allowedMentions).toEqual({ parse: [], users: [RANDO, MOD] });
+    expect(ctx.bridge.react).toHaveBeenCalledWith('rem', 'msg1', ['👍', '❤️']);
+    const d = r.json().detail;
+    expect(d.confirm).toMatchObject({ readable: true, count: 1, of: 2 });
+    const going = Object.fromEntries(d.roster.going.map((p: { userId: string; confirmed: boolean }) => [p.userId, p.confirmed]));
+    expect(going[RANDO]).toBe(true);
+    expect(going[MOD]).toBe(false);
   });
 
   it('only server admins can rename, not hosts or mods', async () => {

@@ -46,6 +46,10 @@ export interface Bridge {
   /** DM someone. Resolves false if their DMs are closed. */
   dm(userId: string, payload: MessageCreateOptions): Promise<boolean>;
   displayName(userId: string): Promise<string>;
+  /** Add the bot's own reactions to a message. Optional (tests). */
+  react?(channelId: string, messageId: string, emojis: string[]): Promise<void>;
+  /** IDs of people (not the bot) who reacted with any of these emojis. Optional (tests). */
+  reactors?(channelId: string, messageId: string, emojis: string[]): Promise<string[]>;
   /** Names of server roles, in the same order; unknown ones as "deleted role". Optional (tests). */
   roleNames?(roleIds: string[]): Promise<string[]>;
 }
@@ -93,6 +97,9 @@ export const LIMITS = {
   pollAnswerText: 55,
   pollMaxHours: 768,
 };
+
+/** Reactions that count as "still coming". */
+export const CONFIRM_EMOJIS = ['👍', '❤️'];
 
 export interface SendReport {
   /** Where it went: a channel mention for forum posts, or "DMs". */
@@ -436,6 +443,49 @@ export class EventActions {
     if (!report) throw new UserError('This event has no forum post to send to. Try sending as DMs.');
     this.store.log(e.id, `messaged ${input.who === 'going' ? 'Going' : 'Going and Maybe'} by ${input.how === 'dm' ? 'DM' : 'forum post'}`, via, actorId);
     return report;
+  }
+
+  /**
+   * "Still coming?": one message in the forum post (or #event-reminders) asking Going to react 👍 or ❤️, then pings of
+   * each Going person by ID (never @everyone). Asking again replaces the old request; nobody is removed automatically.
+   */
+  async askConfirm(e: EventRow, actorId: string, via: Via): Promise<SendReport> {
+    const ids = this.rsvp.roster(e).going.map((r) => r.userId).filter((id) => id !== e.hostId);
+    if (ids.length === 0) throw new UserError('Nobody besides the host is Going yet, so there’s no one to ask.');
+    const target = e.forumThreadId ?? this.config.remindersChannelId;
+    if (!target) throw new UserError('This event has no forum post to ask in.');
+    const head = [
+      `✋ **Still coming to ${escapeMarkdown(e.title)}?** (from <@${actorId}>)`,
+      `React ${CONFIRM_EMOJIS.join(' or ')} on this message to confirm your spot.`,
+    ].join('\n');
+    const messageId = await this.bridge.send(target, { content: head, allowedMentions: { parse: [] } });
+    if (!messageId) throw new UserError('Couldn’t post the request.');
+    await this.bridge.react?.(target, messageId, CONFIRM_EMOJIS).catch((err) => log.warn(`Couldn't add confirm reactions for #${e.id}`, err));
+    for (let n = 0; n < ids.length; n += MENTIONS_PER_MESSAGE) {
+      const users = ids.slice(n, n + MENTIONS_PER_MESSAGE);
+      await this.bridge.send(target, { content: users.map((id) => `<@${id}>`).join(' '), allowedMentions: { parse: [], users } });
+    }
+    this.store.setConfirm(e.id, { confirmChannelId: target, confirmMessageId: messageId, confirmAskedAt: Date.now() });
+    this.confirmCache.delete(e.id);
+    this.store.log(e.id, `asked Going to confirm (${ids.length} pinged)`, via, actorId);
+    return { where: `<#${target}>`, tagged: ids.length, failed: 0 };
+  }
+
+  private confirmCache = new Map<number, { at: number; messageId: string; ids: Set<string> }>();
+
+  /** Who reacted 👍/❤️ on the current request; null if none was sent or Discord can't be reached. Cached 15s. */
+  async confirmedIds(e: EventRow): Promise<Set<string> | null> {
+    if (!e.confirmChannelId || !e.confirmMessageId || !this.bridge.reactors) return null;
+    const hit = this.confirmCache.get(e.id);
+    if (hit && hit.messageId === e.confirmMessageId && Date.now() - hit.at < 15_000) return hit.ids;
+    try {
+      const ids = new Set(await this.bridge.reactors(e.confirmChannelId, e.confirmMessageId, CONFIRM_EMOJIS));
+      this.confirmCache.set(e.id, { at: Date.now(), messageId: e.confirmMessageId, ids });
+      return ids;
+    } catch (err) {
+      log.warn(`Couldn't read confirm reactions for #${e.id}`, err);
+      return null;
+    }
   }
 
   /** A native Discord poll ("Discord counts the votes"). */

@@ -446,6 +446,20 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
     sort === 'az' ? [...list].sort((a, b) => Number(b.isHost) - Number(a.isHost) || a.name.localeCompare(b.name)) : list;
   const remove = (p: Person) => run(() => api.removePerson(e.id, p.userId), () => `${p.name} is off the list.`);
   const [renaming, setRenaming] = useState<Person | null>(null);
+  const [asking, setAsking] = useState(false);
+  const askConfirm = () => {
+    setAsking(false);
+    let tagged = 0;
+    void run(
+      async () => {
+        const r = await api.askConfirm(e.id);
+        tagged = r.report.tagged;
+        return r.detail;
+      },
+      () => `Asked ${tagged} ${tagged === 1 ? 'person' : 'people'} to react 👍 or ❤️ in the forum post.`,
+    );
+  };
+  const c = d.confirm;
   const [newName, setNewName] = useState('');
 
   const list = (people: Person[], empty: string) =>
@@ -456,6 +470,7 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
         {sorted(people).map((p) => (
           <li key={p.userId}>
             <span className="grow">
+              {p.confirmed && !p.isHost && <span title="Confirmed they're still coming">✅ </span>}
               {p.name} {p.isHost && <span className="badge">HOST</span>}
               {d.me.isAdmin && p.name !== p.serverName && <span className="muted small"> (server name: {p.serverName})</span>}
             </span>
@@ -495,6 +510,33 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
       }
     >
       {list(d.roster.going, 'Nobody yet.')}
+      <div className="row spread confirm-row">
+        <span className="muted small">
+          {c
+            ? c.readable
+              ? `✅ ${c.count} of ${c.of} confirmed · asked ${new Date(c.askedAt).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+              : 'Asked to confirm, but the reactions couldn’t be read right now.'
+            : 'Check who’s still coming: they get pinged and react 👍 or ❤️.'}
+        </span>
+        <span className="row">
+          {c && (
+            <button className="link small" onClick={() => void run(() => api.event(e.id))}>
+              Refresh
+            </button>
+          )}
+          <button disabled={d.roster.going.every((p) => p.isHost)} onClick={() => setAsking(true)}>
+            🙋 {c ? 'Ask again' : 'Ask Going to confirm'}
+          </button>
+        </span>
+      </div>
+      {asking && (
+        <Dialog
+          text={`Ping everyone Going in the forum post and ask them to react 👍 or ❤️ to confirm they're still coming?${c ? ' This replaces the last request, so people who already reacted there will need to react again.' : ''} Nobody gets removed automatically.`}
+          okText="Ping them"
+          onCancel={() => setAsking(false)}
+          onOk={askConfirm}
+        />
+      )}
       <h3>Waitlist ({d.roster.waitlist.length})</h3>
       {list(d.roster.waitlist, 'Nobody waiting.')}
       <h3>Maybe ({d.roster.maybe.length})</h3>

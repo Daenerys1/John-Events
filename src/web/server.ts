@@ -213,6 +213,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
 
   const detail = async (e: EventRow, me: Member) => {
     const r = rsvp.roster(e);
+    const confirmed = await actions.confirmedIds(e);
     const person = (row: (typeof r.going)[number]) => ({
       userId: row.userId,
       name: rsvp.nameFor(row),
@@ -220,6 +221,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       isHost: row.userId === e.hostId,
       at: row.createdAt,
       source: row.source,
+      confirmed: confirmed ? confirmed.has(row.userId) : null,
     });
     const names = new Map<string, string>();
     for (const row of [...r.going, ...r.maybe, ...r.waitlist]) names.set(row.userId, rsvp.nameFor(row));
@@ -284,6 +286,14 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         mapUrl: e.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.location)}` : null,
       },
       roster: { going: r.going.map(person), maybe: r.maybe.map(person), waitlist: r.waitlist.map(person) },
+      confirm: e.confirmAskedAt
+        ? {
+            askedAt: e.confirmAskedAt,
+            readable: confirmed != null,
+            count: confirmed ? r.going.filter((g) => g.userId !== e.hostId && confirmed.has(g.userId)).length : 0,
+            of: r.going.filter((g) => g.userId !== e.hostId).length,
+          }
+        : null,
       roles,
       log,
       me: { id: me.id, isMod: me.isMod, isAdmin: me.isAdmin, isHost: me.id === e.hostId },
@@ -541,6 +551,14 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     if (directory.roles && ids.some((id) => !known.has(id))) throw new UserError('One of those roles isn’t in the server anymore.');
     const row = await actions.setAllowedRoles(ok.e, ids, ok.me.id, 'web');
     return detail(row, ok.me);
+  });
+
+  // "Still coming?" request to Going (host or mods)
+  app.post('/api/events/:id/confirm', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const report = await actions.askConfirm(ok.e, ok.me.id, 'web');
+    return { report, detail: await detail(rsvp.getEvent(ok.e.id) ?? ok.e, ok.me) };
   });
 
   // Renaming: server admins only (Dec 21: renaming got abused, so mods and hosts can't).
