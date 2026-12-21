@@ -74,7 +74,15 @@ One-time setup, about 10 minutes:
    allow it. If Google says the app isn't verified, click **Advanced → Go to … (unsafe)**. It's your own app.
    Copy the `GOOGLE_REFRESH_TOKEN=…` line it prints into `.env` and restart the bot.
 
-## Running it 24/7 for free
+## Running it 24/7
+
+**On a Hetzner Cloud server** (fixed monthly price, own domain with HTTPS): see
+[docs/hosting-hetzner.md](docs/hosting-hetzner.md), click-by-click from making the account. Short version, as root on
+a fresh Ubuntu server: `git clone https://github.com/Daenerys1/John-Events.git /opt/john-events && bash
+/opt/john-events/deploy/linux/setup.sh --domain events.example.com` (add `--restore <backup.zip>` to bring your data),
+then `john-events status | logs | update | backup`.
+
+**For free on a Windows PC:**
 
 To host it on an always-on Windows PC (auto start at boot, auto restart, daily backups, free public website link,
 moving PCs, keeping the secrets safe), see [docs/hosting-windows.md](docs/hosting-windows.md).
