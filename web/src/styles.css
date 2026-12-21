@@ -141,3 +141,9 @@ label.inline { display: inline-flex; flex-direction: row; gap: 0.3rem; align-ite
 .dates li:first-child { border-top: 0; }
 .dates li.skipped { opacity: 0.6; }
 .feed-url { width: 100%; font-family: monospace; font-size: 0.8rem; margin-top: 0.5rem; }
+
+/* role gate */
+.gate .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.4rem 0; }
+.role-chip { display: inline-flex; align-items: center; gap: 0.3rem; border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+.role-chip.everyone { color: var(--muted); }
+.gate select { margin-top: 0.2rem; }

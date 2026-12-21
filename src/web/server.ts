@@ -16,6 +16,7 @@ import { log } from '../util/log.js';
 import { SESSION_COOKIE, SESSION_DAYS, checkEventIcsSig, checkFeedToken, feedToken, makeSession, randomState, readSession } from './session.js';
 import { buildIcs, type FeedItem } from '../events/ics.js';
 import { localDate } from '../events/recurrence.js';
+import { allowedRoles } from '../events/gate.js';
 
 export interface Member {
   id: string;
@@ -32,6 +33,8 @@ export interface Directory {
   /** Best-effort name for log lines; never throws. */
   name(userId: string): Promise<string>;
   discordRecurs(event: EventRow): Promise<boolean>;
+  /** Server roles for the role gate picker (no @everyone, no bot roles), highest first. */
+  roles?(): Promise<{ id: string; name: string; color: string | null }[]>;
 }
 
 export interface WebDeps {
@@ -230,6 +233,8 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       for (const id of role.userIds) people.push(await nameOf(id));
       roles.push({ id: role.id, name: role.name, cap: role.cap, countsTowardGoing: role.countsTowardGoing, people });
     }
+    const serverRoles = await (directory.roles?.() ?? Promise.resolve([])).catch(() => []);
+    const allowed = allowedRoles(e).map((id) => serverRoles.find((r) => r.id === id) ?? { id, name: 'deleted role', color: null });
     const start = DateTime.fromMillis(e.startAt, { zone: tz });
     const discordRepeats = await directory.discordRecurs(e).catch(() => false);
     return {
@@ -246,6 +251,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         cap: e.cap,
         repeat: e.repeat,
         discordRepeats,
+        allowedRoles: allowed,
         dates: discordRepeats
           ? []
           : actions.datesFor(e, 8).map((d) => ({
@@ -506,6 +512,23 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError('Pick a date.');
     const row = await actions.skipDate(ok.e, date, req.body?.skip !== false, ok.me.id, 'web');
     return detail(row, ok.me);
+  });
+
+  /** Role gate: everyone can sign up (empty list) or only people with one of these roles. */
+  app.post('/api/events/:id/gate', async (req: FastifyRequest<{ Params: { id: string }; Body: { roleIds?: unknown } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const ids = Array.isArray(req.body?.roleIds) ? req.body.roleIds.map(String) : [];
+    const known = new Set(((await directory.roles?.()) ?? []).map((r) => r.id));
+    if (directory.roles && ids.some((id) => !known.has(id))) throw new UserError('One of those roles isn’t in the server anymore.');
+    const row = await actions.setAllowedRoles(ok.e, ids, ok.me.id, 'web');
+    return detail(row, ok.me);
+  });
+
+  app.get('/api/roles', async (req, reply) => {
+    const me = requireMember(req, reply);
+    if (!me) return;
+    return (await directory.roles?.()) ?? [];
   });
 
   app.post('/api/events/:id/cancel', async (req: FastifyRequest<{ Params: { id: string }; Body: { message?: string } }>, reply) => {

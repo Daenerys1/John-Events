@@ -134,6 +134,10 @@ export class EventStore {
     return this.db.update(events).set({ signupsOpen: open }).where(eq(events.id, id)).returning().get();
   }
 
+  setAllowedRoles(id: number, allowedRoles: string): EventRow {
+    return this.db.update(events).set({ allowedRoles }).where(eq(events.id, id)).returning().get();
+  }
+
   setFlag(id: number, key: 'notifyHost' | 'rolesEnabled' | 'potluckEnabled', value: boolean): EventRow {
     return this.db.update(events).set({ [key]: value }).where(eq(events.id, id)).returning().get();
   }

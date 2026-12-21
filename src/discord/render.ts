@@ -1,4 +1,5 @@
 import { googleAddLink } from '../events/ics.js';
+import { allowedRoles, orList } from '../events/gate.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -31,6 +32,11 @@ export interface RenderCtx {
   guildId: string;
   /** https link to a single event's .ics (opens Apple Calendar's Add sheet). Only when the website is on. */
   icsUrl?: (event: EventRow) => string;
+}
+
+/** "🔒 Only @Hikers or @Climbers can sign up" (role mentions render but never ping: allowedMentions is empty). */
+export function gateLine(event: EventRow): string {
+  return `🔒 Only ${orList(allowedRoles(event).map((r) => `<@&${r}>`))} can sign up`;
 }
 
 /** "Add to Google Calendar" (always) and "Add to Apple Calendar" (when the website is on) link buttons. */
@@ -194,6 +200,7 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
   if (event.location) head.push(`📍 ${event.location}`);
   if (event.potluckEnabled && event.potluckSheetUrl) head.push(`🍲 [Potluck sheet](${event.potluckSheetUrl}): add what you’re bringing`);
   head.push(`**Host:** <@${event.hostId}>`);
+  if (allowedRoles(event).length) head.push(gateLine(event));
   if (event.cap != null) head.push(`**RSVP limit:** ${event.cap}`);
   if (!event.signupsOpen) head.push('🔒 Signups are closed');
 
@@ -273,6 +280,7 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
   lines.push('', `🗓️ ${when}`);
   if (event.location) lines.push(`📍 ${event.location}`);
   lines.push(`**Host:** <@${event.hostId}>`);
+  if (allowedRoles(event).length) lines.push(gateLine(event));
   if (event.discordEventId) lines.push(`[Open the Discord event](https://discord.com/events/${event.guildId}/${event.discordEventId})`);
   if (event.status === 'cancelled') return [...lines, '', '❌ **This event was cancelled.**'].join('\n').slice(0, 2000);
 

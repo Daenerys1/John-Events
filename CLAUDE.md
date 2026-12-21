@@ -177,6 +177,13 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
      in the forum post, reminders re-armed); bringing back an earlier date moves it back. Rollover jumps over skips
      (`nextKeptOccurrence`). Refused for events that use Discord's own repeat rule (cancel that date on Discord).
 
+10. ✅ Role gate (like Apollo's "allowed roles", `src/events/gate.ts`, `allowed_roles` column = comma list of role IDs):
+    a person needs ANY one of the event's roles to Join / Maybe / take a sign-up role / sign up via Interested
+    (blocked Interested gets a DM, not added; startup sync skips them quietly). Host, mods and hand-adds always pass;
+    people already signed up when a gate is added stay. Max 10 roles. Set from #event-management More… → 🔒 Who can
+    sign up (role select) or "Who can sign up" in the website's Settings (`POST /api/events/:id/gate`, `GET /api/roles`).
+    Card and thread starter show "🔒 Only @Role can sign up" (role mentions, never pinged).
+
 ## Hosting
 
 Free, on a volunteer's always-on Windows PC (`docs/hosting-windows.md`). `deploy/windows/setup.ps1` (admin) builds,
