@@ -242,7 +242,7 @@ export class Management {
     let cap: number | null = null;
     if (capText && !/^no( limit)?$/i.test(capText)) {
       cap = Number(capText);
-      if (!Number.isInteger(cap) || cap < 1) return this.say(i, 'Places has to be a whole number (or empty for no limit).');
+      if (!Number.isInteger(cap) || cap < 1) return this.say(i, `**${escapeMarkdown(capText)}** isn’t a number. RSVP limit has to be a number, like 10. Leave it empty for no limit. Nothing was made.`);
     } else if (!capText) {
       cap = parseCap(description);
     }
@@ -307,9 +307,9 @@ export class Management {
           .setTextInputComponent(input('when', TextInputStyle.Short, 40)),
         new LabelBuilder().setLabel('Where').setTextInputComponent(input('where', TextInputStyle.Short, 100, false)),
         new LabelBuilder()
-          .setLabel('Places')
+          .setLabel('RSVP limit')
           .setDescription('Max people Going. Leave empty for no limit.')
-          .setTextInputComponent(input('cap', TextInputStyle.Short, 4, false)),
+          .setTextInputComponent(input('cap', TextInputStyle.Short, 4, false).setPlaceholder('A number, like 10')),
         new LabelBuilder().setLabel('About').setTextInputComponent(input('about', TextInputStyle.Paragraph, 1000, false)),
       );
   }
@@ -378,9 +378,9 @@ export class Management {
           .setTextInputComponent(input('when', date, TextInputStyle.Short, 40)),
         new LabelBuilder().setLabel('Where').setTextInputComponent(input('where', e.location, TextInputStyle.Short, 100, false)),
         new LabelBuilder()
-          .setLabel('Places')
+          .setLabel('RSVP limit')
           .setDescription('Max people Going. Leave empty for no limit.')
-          .setTextInputComponent(input('cap', e.cap != null ? String(e.cap) : '', TextInputStyle.Short, 4, false)),
+          .setTextInputComponent(input('cap', e.cap != null ? String(e.cap) : '', TextInputStyle.Short, 4, false).setPlaceholder('A number, like 10')),
         new LabelBuilder()
           .setLabel('About')
           .setTextInputComponent(input('about', e.description, TextInputStyle.Paragraph, 1000, false)),
@@ -545,7 +545,7 @@ export class Management {
     let cap: number | null = null;
     if (capText && !/^no( limit)?$/i.test(capText)) {
       cap = Number(capText);
-      if (!Number.isInteger(cap) || cap < 1) return this.say(i, 'Places has to be a whole number (or empty for no limit). Nothing was changed.');
+      if (!Number.isInteger(cap) || cap < 1) return this.say(i, `**${escapeMarkdown(capText)}** isn’t a number. RSVP limit has to be a number, like 10. Leave it empty for no limit. Nothing was changed.`);
     } else if (!capText) {
       cap = parseCap(description);
     }

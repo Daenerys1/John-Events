@@ -600,7 +600,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
   /** A role can't hold more people than the event has places. */
   const checkRoleCap = (e: EventRow, cap: number | null | undefined) => {
     if (cap != null && e.cap != null && cap > e.cap) {
-      throw new UserError(`A role can’t have more people than the event’s RSVP limit (${e.cap}). Set the role to ${e.cap} or less, or raise Places first.`);
+      throw new UserError(`A role can’t have more people than the event’s RSVP limit (${e.cap}). Set the role to ${e.cap} or less, or raise the RSVP limit first.`);
     }
   };
   app.post(

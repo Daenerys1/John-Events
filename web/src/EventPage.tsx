@@ -130,7 +130,7 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
             <input value={f.location} maxLength={100} onChange={(x) => setF({ ...f, location: x.target.value })} />
           </label>
           <label>
-            Places <span className="muted">(empty = no limit)</span>
+            RSVP limit <span className="muted">(max people Going, empty = no limit)</span>
             <input type="number" min={1} value={f.cap} onChange={(x) => setF({ ...f, cap: x.target.value })} />
           </label>
           <label>
@@ -184,7 +184,7 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
             </>
           )}
         </dd>
-        <dt>Places</dt>
+        <dt>RSVP limit</dt>
         <dd>{e.cap ?? 'No limit'}</dd>
         <dt>Repeats</dt>
         <dd>{e.repeat ?? 'does not repeat'}</dd>
@@ -485,7 +485,7 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
   const overLimit = (v: number | null) => {
     const bad = v != null && e.cap != null && v > e.cap;
     setCapError(
-      bad ? `You can’t have more people in a role than the event’s RSVP limit (${e.cap}). Use ${e.cap} or less, or raise Places first.` : '',
+      bad ? `You can’t have more people in a role than the event’s RSVP limit (${e.cap}). Use ${e.cap} or less, or raise the RSVP limit first.` : '',
     );
     return bad;
   };

@@ -194,7 +194,7 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
   if (event.location) head.push(`📍 ${event.location}`);
   if (event.potluckEnabled && event.potluckSheetUrl) head.push(`🍲 [Potluck sheet](${event.potluckSheetUrl}): add what you’re bringing`);
   head.push(`**Host:** <@${event.hostId}>`);
-  if (event.cap != null) head.push(`**Places:** ${event.cap}`);
+  if (event.cap != null) head.push(`**RSVP limit:** ${event.cap}`);
   if (!event.signupsOpen) head.push('🔒 Signups are closed');
 
   const body = [`### Going — ${goingCount(event, roster)}`, names(ctx, event, roster.going) || 'Nobody yet.'];
@@ -278,7 +278,7 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
 
   const signed = roster.going.length;
   const room =
-    event.cap == null ? 'no limit' : signed >= event.cap ? `full (${event.cap} places)` : `${event.cap - signed} of ${event.cap} places left`;
+    event.cap == null ? 'no limit' : signed >= event.cap ? `full (${event.cap} spots)` : `${event.cap - signed} of ${event.cap} spots left`;
   lines.push('', `**${signed} signed up** — ${room}`);
   // Mentions (like the old bot) but never pings: posted and edited with allowedMentions { parse: [] }.
   // Keep the whole message under Discord's 2000 chars without cutting a mention in half.

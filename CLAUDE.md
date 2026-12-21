@@ -51,7 +51,7 @@ ends or is cancelled (timers `go-live` / `end-live`, `live_announced` / `live_me
 **#event-forum** (forum channel): one post per event named `Title — 12/20 10am`; renamed `[Full] Title — …` when full.
 Tags: open, full, finished, cancelled. Going people are added to the thread; Maybe people are not.
 The thread's first message (`forumStarter`) shows title, description, when, place, **Host**, "**N signed up** — no limit /
-X of N places left / full", then **Going**, **Maybe**, **Waitlist** as mentions (edited with no pings, kept under 2000
+X of N spots left / full", then **Going**, **Maybe**, **Waitlist** as mentions (edited with no pings, kept under 2000
 chars), with buttons Join, Leave, Edit (Edit = the #event-management form, host/mods only).
 Leaving (Leave button or un-Interested) posts "👋 **Name** left the event." in the thread and removes them from it.
 Members can still make their own posts there.
@@ -80,7 +80,7 @@ replies with the website link for hosts (of any open event) and mods, and a poli
 ## Settings website (v1: settings only)
 
 Discord OAuth login scoped to the one server, a My events list (admins see everything), and a settings page per event:
-- Details (pencil to edit): Title, Picture, When (date, time, tz), Where (+ map link), Places (cap or "No limit"),
+- Details (pencil to edit): Title, Picture, When (date, time, tz), Where (+ map link), RSVP limit (cap or "No limit"),
   Repeats (none/weekly/biweekly/monthly), About. Status badge (SIGNUPS OPEN).
 - Toggles: Signups open/closed; Potluck sheet on/off; Roles to sign up to on/off; Tell me who joins and leaves (DM the
   host) by DM/off; Cancel event button.
@@ -132,7 +132,7 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
    Settings → link when `WEBSITE_URL` is set, buttons Edit / Repeat (🔁 Repeats weekly) / Close·Open signups / Cancel / More….
    - Who: the event's host, or a mod (Administrator, Manage Server, Manage Events, or a role in `MOD_ROLE_IDS`).
      Checked on every click; channel visibility itself is a server setting.
-   - Edit = pop-up form (Title, When as casual "7/11 8pm" via `src/util/parseWhen.ts`, Where, Places, About); pushes
+   - Edit = pop-up form (Title, When as casual "7/11 8pm" via `src/util/parseWhen.ts`, Where, RSVP limit, About); pushes
      the change to the Discord event and re-arms reminders if the time moved.
    - Repeat sets our `repeat` (refused if the Discord event has its own repeat rule). Cancel takes an optional message,
      cancels the Discord event, and posts in the forum post tagging everyone signed up.
