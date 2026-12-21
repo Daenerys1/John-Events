@@ -47,7 +47,7 @@
 }
 :root[data-theme='light'] input, :root[data-theme='light'] select, :root[data-theme='light'] textarea { border-color: #d4d7dc; }
 :root[data-theme='light'] .cal-cell.out { background: #f7f8f9; }
-.theme-toggle { padding: 0.25rem 0.5rem; border-radius: 999px; line-height: 1; }
+.theme-toggle { padding: 0.3rem 0.75rem; border-radius: 999px; font-size: 0.85rem; white-space: nowrap; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 a { color: var(--accent-text); }
