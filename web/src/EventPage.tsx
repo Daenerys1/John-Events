@@ -130,8 +130,11 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
             <input value={f.location} maxLength={100} onChange={(x) => setF({ ...f, location: x.target.value })} />
           </label>
           <label>
-            RSVP limit <span className="muted">(max people Going, empty = no limit)</span>
-            <input type="number" min={1} value={f.cap} onChange={(x) => setF({ ...f, cap: x.target.value })} />
+            RSVP limit{' '}
+            <span className="muted">
+              {e.rolesSetCap ? '(roles are on, so the role limits set the total)' : '(max people Going, empty = no limit)'}
+            </span>
+            <input type="number" min={1} value={f.cap} disabled={e.rolesSetCap} onChange={(x) => setF({ ...f, cap: x.target.value })} />
           </label>
           <label>
             Repeats
@@ -185,7 +188,10 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
           )}
         </dd>
         <dt>RSVP limit</dt>
-        <dd>{e.cap ?? 'No limit'}</dd>
+        <dd>
+          {e.effectiveCap ?? 'No limit'}
+          {e.rolesSetCap && <span className="muted small"> · set by the roles</span>}
+        </dd>
         <dt>Repeats</dt>
         <dd>{e.repeat ?? 'does not repeat'}</dd>
         <dt>About</dt>
@@ -452,7 +458,7 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
 
   return (
     <Section
-      title={`Going (${d.roster.going.length}${e.cap != null ? `/${e.cap}` : ''})`}
+      title={`Going (${d.roster.going.length}${e.effectiveCap != null ? `/${e.effectiveCap}` : ''})`}
       right={
         <div className="tabs small">
           <button className={sort === 'order' ? 'active' : ''} onClick={() => setSort('order')}>
@@ -535,18 +541,23 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
   const e = d.event;
   const [name, setName] = useState('');
   const [cap, setCap] = useState('');
-  const [capError, setCapError] = useState('');
-  /** Same rule as the server, shown right here instead of at the top of the page. */
-  const overLimit = (v: number | null) => {
-    const bad = v != null && e.cap != null && v > e.cap;
-    setCapError(
-      bad ? `You can’t have more people in a role than the event’s RSVP limit (${e.cap}). Use ${e.cap} or less, or raise the RSVP limit first.` : '',
-    );
-    return bad;
-  };
+  const counting = d.roles.filter((r) => r.countsTowardGoing);
   return (
     <Section title="Roles">
-      {d.roles.length === 0 && <p className="muted">No roles yet. Add jobs like “Setup (6:00)” or “teardown”.</p>}
+      {d.roles.length === 0 && (
+        <p className="muted">
+          No roles yet. Add what people come as, like “Player” (limit 8) and “Audience” (limit 10), or jobs like “Setup (6:00)”.
+        </p>
+      )}
+      {counting.length > 0 && (
+        <p className="muted small">
+          People pick one role when they join (in the Join reply or the event thread).{' '}
+          {e.effectiveCap != null
+            ? `The roles add up to ${e.effectiveCap} spots, so that’s the event’s total.`
+            : 'A role has no limit, so the event has no total limit.'}{' '}
+          “Separate from Going” roles are extra jobs people can take on top.
+        </p>
+      )}
       <ul className="roles">
         {d.roles.map((r) => (
           <li key={r.id}>
@@ -575,10 +586,6 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
                 defaultValue={r.cap ?? ''}
                 onBlur={(x) => {
                   const v = x.target.value === '' ? null : Number(x.target.value);
-                  if (overLimit(v)) {
-                    x.target.value = r.cap == null ? '' : String(r.cap);
-                    return;
-                  }
                   if (v !== r.cap) void run(() => api.editRole(e.id, r.id, { cap: v }));
                 }}
               />
@@ -593,7 +600,6 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
         className="row"
         onSubmit={(x) => {
           x.preventDefault();
-          if (overLimit(cap === '' ? null : Number(cap))) return;
           void run(
             () => api.addRole(e.id, { name, cap: cap === '' ? null : Number(cap), countsTowardGoing: true }),
             () => {
@@ -604,10 +610,9 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
         }}
       >
         <input className="grow" placeholder="New role, e.g. Setup (6:00)" maxLength={80} value={name} onChange={(x) => setName(x.target.value)} required />
-        <input className="narrow" type="number" min={1} placeholder={e.cap ? `limit (max ${e.cap})` : 'limit'} value={cap} onChange={(x) => setCap(x.target.value)} />
+        <input className="narrow" type="number" min={1} placeholder="limit (empty = none)" value={cap} onChange={(x) => setCap(x.target.value)} />
         <button type="submit">Add</button>
       </form>
-      {capError && <p className="error">{capError}</p>}
     </Section>
   );
 }

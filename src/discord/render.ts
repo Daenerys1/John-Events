@@ -1,5 +1,6 @@
 import { googleAddLink } from '../events/ics.js';
 import { allowedRoles, orList } from '../events/gate.js';
+import type { RoleWithPeople } from '../events/roles.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -76,8 +77,9 @@ function names(ctx: RenderCtx, event: EventRow, rows: Roster['going']): string {
     .join(', ');
 }
 
-function goingCount(event: EventRow, roster: Roster): string {
-  return event.cap != null ? `${roster.going.length}/${event.cap}` : `${roster.going.length}`;
+function goingCount(ctx: RenderCtx, event: EventRow, roster: Roster): string {
+  const cap = ctx.rsvp.capOf(event);
+  return cap != null ? `${roster.going.length}/${cap}` : `${roster.going.length}`;
 }
 
 /**
@@ -97,7 +99,7 @@ export function eventLines(
   if (event.location) lines.push(`📍 ${event.location}`);
   if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
   const going = names(ctx, event, roster.going);
-  lines.push(`✅ **Going** (${goingCount(event, roster)})${going ? `: ${going}` : ''}`);
+  lines.push(`✅ **Going** (${goingCount(ctx, event, roster)})${going ? `: ${going}` : ''}`);
   if (roster.maybe.length) lines.push(`🙋 **Maybe**: ${names(ctx, event, roster.maybe)}`);
   if (roster.waitlist.length) lines.push(`❌ **Waitlist**: ${names(ctx, event, roster.waitlist)}`);
   if (!event.signupsOpen) lines.push('🔒 Signups closed');
@@ -201,10 +203,11 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
   if (event.potluckEnabled && event.potluckSheetUrl) head.push(`🍲 [Potluck sheet](${event.potluckSheetUrl}): add what you’re bringing`);
   head.push(`**Host:** <@${event.hostId}>`);
   if (allowedRoles(event).length) head.push(gateLine(event));
-  if (event.cap != null) head.push(`**RSVP limit:** ${event.cap}`);
+  const cap = ctx.rsvp.capOf(event);
+  if (cap != null) head.push(`**RSVP limit:** ${cap}${ctx.rsvp.rolesSetCap(event) ? ' (the roles added up)' : ''}`);
   if (!event.signupsOpen) head.push('🔒 Signups are closed');
 
-  const body = [`### Going — ${goingCount(event, roster)}`, names(ctx, event, roster.going) || 'Nobody yet.'];
+  const body = [`### Going — ${goingCount(ctx, event, roster)}`, names(ctx, event, roster.going) || 'Nobody yet.'];
   if (roster.maybe.length) body.push('', `**Maybe — ${roster.maybe.length}**`, names(ctx, event, roster.maybe));
   if (roster.waitlist.length) {
     body.push('', `**Waitlist — ${roster.waitlist.length}**`, names(ctx, event, roster.waitlist));
@@ -223,23 +226,10 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
       return escapeMarkdown(row ? ctx.rsvp.nameFor(row) : 'someone');
     };
     const lines = roles.map(
-      (r) => `• **${escapeMarkdown(r.name)}** (${r.userIds.length}${r.cap != null ? `/${r.cap}` : ''})${r.userIds.length ? `: ${r.userIds.map(nameOf).join(', ')}` : ''}`,
+      (r) => `• **${escapeMarkdown(r.name)}** (${countText(r)})${r.userIds.length ? `: ${r.userIds.map(nameOf).join(', ')}` : ''}`,
     );
-    card.addTextDisplayComponents(new TextDisplayBuilder().setContent(['**Roles**', ...lines].join('\n').slice(0, 500)));
-    card.addActionRowComponents(
-      new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId(roleSelectId(event.id))
-          .setPlaceholder('Take or drop a role')
-          .addOptions(
-            roles.slice(0, 25).map((r) => ({
-              label: r.name.slice(0, 100),
-              value: String(r.id),
-              description: `${r.userIds.length}${r.cap != null ? `/${r.cap}` : ''} taken${r.countsTowardGoing ? '' : ' · separate from Going'}`,
-            })),
-          ),
-      ),
-    );
+    card.addTextDisplayComponents(new TextDisplayBuilder().setContent(['**Roles**', ...lines].join('\n').slice(0, 1000)));
+    card.addActionRowComponents(roleSelect(event, roles));
   }
   const row = new ActionRowBuilder<ButtonBuilder>();
   if (links.websiteUrl && links.canManage) {
@@ -255,6 +245,41 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
 }
 
 export const roleSelectId = (eventId: number) => `rsvprole:${eventId}`;
+
+/** "5/8", "5/8 · full", "3" (no limit). */
+export function countText(r: { userIds: string[]; cap: number | null }): string {
+  const n = r.userIds.length;
+  if (r.cap == null) return String(n);
+  return n >= r.cap ? `${n}/${r.cap} · full` : `${n}/${r.cap}`;
+}
+
+/** "🎭 **Players** 5/8 · **Audience** 3/10" */
+export function roleSummary(roles: RoleWithPeople[]): string {
+  return `🎭 ${roles.map((r) => `**${escapeMarkdown(r.name)}** ${countText(r)}`).join(' · ')}`;
+}
+
+/** The "Pick your role" menu (shared by the Details card, the thread and the Join reply). */
+export function roleSelect(event: EventRow, roles: RoleWithPeople[]) {
+  return new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId(roleSelectId(event.id))
+      .setPlaceholder('🎭 Pick your role (pick it again to drop it)')
+      .addOptions(
+        roles.slice(0, 25).map((r) => ({
+          label: r.name.slice(0, 100),
+          value: String(r.id),
+          description: `${countText(r)} taken${r.countsTowardGoing ? '' : ' · extra job, separate from Going'}`.slice(0, 100),
+        })),
+      ),
+  );
+}
+
+/** The role menu as a list of rows (empty when the event has no roles on). */
+export function roleRow(ctx: RenderCtx, event: EventRow) {
+  if (!event.rolesEnabled || (event.status !== 'scheduled' && event.status !== 'active')) return [];
+  const roles = ctx.rsvp.roles.list(event.id);
+  return roles.length ? [roleSelect(event, roles)] : [];
+}
 export function parseRoleSelectId(id: string): number | null {
   const m = /^rsvprole:(\d+)$/.exec(id);
   return m ? Number(m[1]) : null;
@@ -285,14 +310,17 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
   if (event.status === 'cancelled') return [...lines, '', '❌ **This event was cancelled.**'].join('\n').slice(0, 2000);
 
   const signed = roster.going.length;
-  const room =
-    event.cap == null ? 'no limit' : signed >= event.cap ? `full (${event.cap} spots)` : `${event.cap - signed} of ${event.cap} spots left`;
+  const cap = ctx.rsvp.capOf(event);
+  const room = cap == null ? 'no limit' : signed >= cap ? `full (${cap} spots)` : `${cap - signed} of ${cap} spots left`;
   lines.push('', `**${signed} signed up** — ${room}`);
+  const roles = event.rolesEnabled ? ctx.rsvp.roles.list(event.id) : [];
+  if (roles.length) lines.push(roleSummary(roles));
   // Mentions (like the old bot) but never pings: posted and edited with allowedMentions { parse: [] }.
   // Keep the whole message under Discord's 2000 chars without cutting a mention in half.
   let budget = 1900 - lines.join('\n').length;
-  const list = (title: string, rows: Roster['going']) => {
+  const list = (title: string, rows: Pick<Roster['going'][number], 'userId'>[]) => {
     if (!rows.length) return;
+    title = escapeMarkdown(title);
     budget -= title.length + 8;
     const shown: string[] = [];
     for (const r of rows) {
@@ -304,7 +332,22 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
     const more = rows.length - shown.length;
     lines.push('', `**${title}**`, (shown.join(', ') + (more ? ` +${more} more` : '')).trim());
   };
-  list('Going', roster.going);
+  if (roles.length) {
+    // Going, grouped by what people picked (Players / Audience), then who hasn't picked yet.
+    const going = new Set(roster.going.map((r) => r.userId));
+    const counted = new Set<string>();
+    for (const r of roles) {
+      const rows = roster.going.filter((g) => r.userIds.includes(g.userId));
+      if (r.countsTowardGoing) rows.forEach((g) => counted.add(g.userId));
+      // Job roles (not counting toward Going) list whoever took them, Going or not.
+      const people = r.countsTowardGoing ? rows : r.userIds.map((id) => ({ userId: id }) as Roster['going'][number]);
+      list(`${r.name} (${countText(r)})`, people);
+    }
+    const noRole = roster.going.filter((g) => going.has(g.userId) && !counted.has(g.userId));
+    if (roles.some((r) => r.countsTowardGoing)) list('Going, no role picked yet', noRole);
+  } else {
+    list('Going', roster.going);
+  }
   list('Maybe', roster.maybe);
   list('Waitlist', roster.waitlist);
   if (event.status === 'finished') lines.push('', 'This event is over. Thanks for coming!');
@@ -323,6 +366,7 @@ export function forumButtons(event: EventRow, ctx?: RenderCtx) {
       new ButtonBuilder().setCustomId(customId('leave', event.id)).setLabel('Leave').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`mgmt:edit:${event.id}`).setLabel('Edit').setStyle(ButtonStyle.Secondary),
     ),
+    ...(ctx ? roleRow(ctx, event) : []),
     ...(ctx ? calendarRow(ctx, event) : []),
   ];
 }
@@ -365,6 +409,6 @@ export function pastEventLine(ctx: RenderCtx, event: EventRow): string {
   const parts = [`**${escapeMarkdown(event.title)}** - ${boardDate(event.startAt, ctx.timezone)}${repeatLabel(event.repeat)}`];
   if (event.location) parts.push(`📍 ${event.location}`);
   if (event.forumThreadId) parts.push(`💬 <#${event.forumThreadId}>`);
-  const line = `${parts.join(' ')} · ${goingCount(event, roster)} 👥 ${names(ctx, event, roster.going) || 'nobody'}`;
+  const line = `${parts.join(' ')} · ${goingCount(ctx, event, roster)} 👥 ${names(ctx, event, roster.going) || 'nobody'}`;
   return line.slice(0, 2000);
 }

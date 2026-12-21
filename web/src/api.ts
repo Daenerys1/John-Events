@@ -67,6 +67,8 @@ export interface Detail {
     whenInput: string;
     timezone: string;
     cap: number | null;
+    effectiveCap: number | null;
+    rolesSetCap: boolean;
     repeat: string | null;
     discordRepeats: boolean;
     allowedRoles: { id: string; name: string; color: string | null }[];

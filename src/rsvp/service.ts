@@ -58,6 +58,24 @@ export class RsvpService {
     return this.db.select().from(events).where(eq(events.discordEventId, discordEventId)).get();
   }
 
+  /**
+   * How many can be Going. Without roles: the event's RSVP limit. With roles on (and at least one role that counts
+   * toward Going), the role limits take over and the RSVP limit is ignored: the total is the roles added up
+   * (Players 8 + Audience 10 = 18), or no limit if any of them is unlimited.
+   */
+  capOf(event: EventRow): number | null {
+    if (!event.rolesEnabled) return event.cap;
+    const counting = this.roles.list(event.id).filter((r) => r.countsTowardGoing);
+    if (!counting.length) return event.cap;
+    if (counting.some((r) => r.cap == null)) return null;
+    return counting.reduce((n, r) => n + r.cap!, 0);
+  }
+
+  /** True when role limits (not the RSVP limit) decide the total. */
+  rolesSetCap(event: EventRow): boolean {
+    return event.rolesEnabled && this.roles.list(event.id).some((r) => r.countsTowardGoing);
+  }
+
   getEvent(id: number): EventRow | undefined {
     return this.db.select().from(events).where(eq(events.id, id)).get();
   }
@@ -86,7 +104,8 @@ export class RsvpService {
   }
 
   isFull(event: EventRow): boolean {
-    return event.cap != null && this.goingCount(event.id) >= event.cap;
+    const cap = this.capOf(event);
+    return cap != null && this.goingCount(event.id) >= cap;
   }
 
   /** Join = Going if there's room, otherwise the waitlist. */
@@ -97,7 +116,8 @@ export class RsvpService {
       if (existing?.status === 'going') return this.touch(existing, actor, 'already');
       if (!event.signupsOpen && !actor.bypassClosed) return result('signups_closed');
 
-      const hasRoom = event.cap == null || this.goingCount(event.id) < event.cap;
+      const cap = this.capOf(event);
+      const hasRoom = cap == null || this.goingCount(event.id) < cap;
       const status: RsvpStatus = hasRoom ? 'going' : 'waitlist';
       if (existing?.status === 'waitlist' && status === 'waitlist') {
         return this.touch(existing, actor, 'already');
@@ -152,7 +172,8 @@ export class RsvpService {
       .orderBy(asc(rsvps.createdAt), asc(rsvps.id))
       .all();
     for (const w of waitlist) {
-      if (fresh.cap != null && this.goingCount(fresh.id) >= fresh.cap) break;
+      const cap = this.capOf(fresh);
+      if (cap != null && this.goingCount(fresh.id) >= cap) break;
       const t = now();
       this.db.update(rsvps).set({ status: 'going', updatedAt: t }).where(eq(rsvps.id, w.id)).run();
       this.log(fresh.id, { userId: w.userId, source: 'button' }, 'waitlist → going (spot opened)', 'auto');
