@@ -15,10 +15,39 @@
   --green: #5fd49a;
   --red: #ff6b7a;
   --amber: #ffcf5c;
-  font-family: ui-rounded, 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --on-green: #00281a;
+  --on-red: #2b0008;
+  --on-amber: #2a1f00;
+  --overlay: #000c;
+  font-family: 'Google Sans Variable', 'Google Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
   color: var(--text);
   background: var(--bg);
 }
+/* Light theme: Discord's light mode colors (gray page, white cards, near-black text). */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f2f3f5;
+  --card: #ffffff;
+  --line: #e3e5e8;
+  --text: #313338;
+  --muted: #5c5e66;
+  --accent: #0047ac;
+  --accent-ink: #ffffff;
+  --accent-text: #0047ac;
+  --raised: #ebedef;
+  --sunken: #ffffff;
+  --chip: #e3e5e8;
+  --green: #23a55a;
+  --red: #da373c;
+  --amber: #f0b232;
+  --on-green: #ffffff;
+  --on-red: #ffffff;
+  --on-amber: #2a1f00;
+  --overlay: #0008;
+}
+:root[data-theme='light'] input, :root[data-theme='light'] select, :root[data-theme='light'] textarea { border-color: #d4d7dc; }
+:root[data-theme='light'] .cal-cell.out { background: #f7f8f9; }
+.theme-toggle { padding: 0.25rem 0.5rem; border-radius: 999px; line-height: 1; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 a { color: var(--accent-text); }
@@ -52,7 +81,7 @@ button, .button {
 button:hover, .button:hover { border-color: var(--accent-text); }
 button:disabled { opacity: 0.5; cursor: default; }
 .primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
-.danger { background: var(--red); color: #2b0008; border-color: var(--red); font-weight: 700; }
+.danger { background: var(--red); color: var(--on-red); border-color: var(--red); font-weight: 700; }
 .big { padding: 0.8rem 1.4rem; font-size: 1.05rem; }
 .wide { width: 100%; margin-top: 0.8rem; }
 .link { background: none; border: none; color: var(--accent-text); padding: 0.2rem; }
@@ -70,9 +99,9 @@ label.inline { display: inline-flex; flex-direction: row; gap: 0.3rem; align-ite
 .tabs button.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .tabs.small button { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 .badge { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.05em; padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--chip); }
-.badge.green { background: var(--green); color: #00281a; }
-.badge.red { background: var(--red); color: #2b0008; }
-.badge.amber { background: var(--amber); color: #2a1f00; }
+.badge.green { background: var(--green); color: var(--on-green); }
+.badge.red { background: var(--red); color: var(--on-red); }
+.badge.amber { background: var(--amber); color: var(--on-amber); }
 .list { display: flex; flex-direction: column; }
 .event-card { display: flex; gap: 1rem; align-items: center; color: var(--text); text-decoration: none; }
 .event-card:hover { border-color: var(--accent-text); }
@@ -88,7 +117,7 @@ label.inline { display: inline-flex; flex-direction: row; gap: 0.3rem; align-ite
 .details dd { margin: 0; }
 .toggle-row { display: flex; gap: 0.8rem; align-items: center; padding: 0.55rem 0; border-bottom: 1px solid var(--line); }
 .switch { min-width: 5.5rem; border-radius: 999px; }
-.switch.on { background: var(--green); color: #00281a; border-color: var(--green); font-weight: 700; }
+.switch.on { background: var(--green); color: var(--on-green); border-color: var(--green); font-weight: 700; }
 .people { list-style: none; padding: 0; margin: 0; }
 .people li { display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
 .roles { list-style: none; padding: 0; margin: 0 0 0.8rem; display: flex; flex-direction: column; gap: 0.7rem; }
@@ -97,7 +126,7 @@ label.inline { display: inline-flex; flex-direction: row; gap: 0.3rem; align-ite
 .audience { display: flex; flex-direction: column; gap: 0.35rem; background: var(--raised); border-radius: 10px; padding: 0.6rem; }
 .log { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
 .log td { padding: 0.35rem 0.3rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-.overlay { position: fixed; inset: 0; background: #000c; display: grid; place-items: center; padding: 1rem; z-index: 10; }
+.overlay { position: fixed; inset: 0; background: var(--overlay); display: grid; place-items: center; padding: 1rem; z-index: 10; }
 .dialog { max-width: 460px; width: 100%; display: flex; flex-direction: column; gap: 0.8rem; }
 .add-person { margin-top: 0.6rem; }
 /* calendar */
