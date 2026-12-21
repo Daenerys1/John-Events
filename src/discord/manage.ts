@@ -49,7 +49,6 @@ export type MgmtAction =
   | 'more'
   | 'announce'
   | 'people'
-  | 'names'
   | 'skip'
   | 'skip-submit'
   | 'create-repeat'
@@ -60,7 +59,7 @@ export type MgmtAction =
   | 'cancel-submit'
   | 'announce-submit'
   | 'people-submit'
-  | 'names-submit';
+;
 
 export const mgmtId = (action: MgmtAction, eventId: number) => `mgmt:${action}:${eventId}`;
 export function parseMgmtId(id: string): { action: MgmtAction; eventId: number } | null {
@@ -190,9 +189,6 @@ export class Management {
     const mod = isMod(i.member, this.config.modRoleIds);
     const allowed = mod || i.user.id === event.hostId;
     if (!allowed) return this.say(i, 'Only the host or a mod can manage this event.');
-    if (parsed.action === 'names' || parsed.action === 'names-submit') {
-      if (!mod) return this.say(i, 'Only mods can change display names.');
-    }
 
     try {
       if (i.isStringSelectMenu() && parsed.action === 'create-repeat') return await this.onCreateRepeat(i, event);
@@ -347,9 +343,6 @@ export class Management {
               ...(e.repeat
                 ? [new ButtonBuilder().setCustomId(mgmtId('skip', e.id)).setLabel('Skip a date').setEmoji('📅').setStyle(ButtonStyle.Secondary)]
                 : []),
-              ...(mod
-                ? [new ButtonBuilder().setCustomId(mgmtId('names', e.id)).setLabel('Display names').setStyle(ButtonStyle.Secondary)]
-                : []),
             ),
           ],
           flags: MessageFlags.Ephemeral,
@@ -358,8 +351,6 @@ export class Management {
         return i.showModal(this.announceModal(e));
       case 'people':
         return i.showModal(this.peopleModal(e));
-      case 'names':
-        return i.showModal(this.namesModal(e));
       case 'gate':
         return i.showModal(this.gateModal(e));
       case 'skip':
@@ -500,22 +491,6 @@ export class Management {
       );
   }
 
-  private namesModal(e: EventRow) {
-    return new ModalBuilder()
-      .setCustomId(mgmtId('names-submit', e.id))
-      .setTitle('Display name in event lists')
-      .addLabelComponents(
-        new LabelBuilder()
-          .setLabel('Person')
-          .setUserSelectMenuComponent(new UserSelectMenuBuilder().setCustomId('user').setMinValues(1).setMaxValues(1)),
-        new LabelBuilder()
-          .setLabel('Name to show')
-          .setDescription('Shown in every event list instead of their username. Leave empty to reset.')
-          .setTextInputComponent(
-            new TextInputBuilder().setCustomId('name').setStyle(TextInputStyle.Short).setMaxLength(32).setRequired(false),
-          ),
-      );
-  }
 
   // ---- modal submits
 
@@ -559,12 +534,6 @@ export class Management {
           flags: MessageFlags.Ephemeral,
           allowedMentions: { parse: [] },
         });
-      }
-      case 'names-submit': {
-        const user = i.fields.getSelectedUsers('user', true).first()!;
-        const name = i.fields.getTextInputValue('name').trim();
-        await this.say(i, name ? `<@${user.id}> now shows as **${escapeMarkdown(name)}** in event lists.` : `<@${user.id}> shows under their own name again.`);
-        return this.actions.setName(user.id, name || null);
       }
     }
   }

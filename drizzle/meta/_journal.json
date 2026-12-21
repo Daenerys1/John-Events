@@ -57,6 +57,13 @@
       "when": 1797812883846,
       "tag": "0007_role_gate",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797815193436,
+      "tag": "0008_drop_name_overrides",
+      "breakpoints": true
     }
   ]
 }

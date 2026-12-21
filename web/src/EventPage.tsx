@@ -419,8 +419,6 @@ function Dialog(p: { text: string; okText?: string; danger?: boolean; children?:
 function Roster({ d, run }: { d: Detail; run: Run }) {
   const e = d.event;
   const [sort, setSort] = useState<'order' | 'az'>('order');
-  const [renaming, setRenaming] = useState<Person | null>(null);
-  const [newName, setNewName] = useState('');
   const sorted = (list: Person[]) =>
     sort === 'az' ? [...list].sort((a, b) => Number(b.isHost) - Number(a.isHost) || a.name.localeCompare(b.name)) : list;
   const remove = (p: Person) => run(() => api.removePerson(e.id, p.userId), () => `${p.name} is off the list.`);
@@ -435,17 +433,6 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
             <span className="grow">
               {p.name} {p.isHost && <span className="badge">HOST</span>}
             </span>
-            {d.me.isMod && (
-              <button
-                className="link small"
-                onClick={() => {
-                  setRenaming(p);
-                  setNewName(p.name);
-                }}
-              >
-                rename
-              </button>
-            )}
             {!p.isHost && (
               <button className="link small" onClick={() => remove(p)}>
                 remove
@@ -476,26 +463,6 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
       <h3>Maybe ({d.roster.maybe.length})</h3>
       {list(d.roster.maybe, 'Nobody.')}
       <AddPerson d={d} run={run} />
-      {renaming && (
-        <Dialog
-          text={`What name should show for ${renaming.name} in every event list?`}
-          okText="Save"
-          onCancel={() => setRenaming(null)}
-          onOk={() => {
-            const p = renaming;
-            setRenaming(null);
-            void run(
-              async () => {
-                await api.setName(p.userId, newName.trim() || null);
-                return api.event(e.id);
-              },
-              () => 'Name updated.',
-            );
-          }}
-        >
-          <input value={newName} maxLength={32} placeholder="Leave empty to reset" onChange={(x) => setNewName(x.target.value)} />
-        </Dialog>
-      )}
     </Section>
   );
 }

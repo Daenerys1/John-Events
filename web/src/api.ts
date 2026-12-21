@@ -149,5 +149,4 @@ export const api = {
   editRole: (id: number, roleId: number, body: Partial<{ name: string; cap: number | null; countsTowardGoing: boolean }>) =>
     call<Detail>('PATCH', `/api/events/${id}/roles/${roleId}`, body),
   deleteRole: (id: number, roleId: number) => call<Detail>('DELETE', `/api/events/${id}/roles/${roleId}`),
-  setName: (userId: string, name: string | null) => call('POST', '/api/names', { userId, name }),
 };

@@ -255,25 +255,24 @@ describe('Management actions', () => {
     expect(rsvp.getEvent(e.id)!.title).toBe('Event 0');
   });
 
-  it('repeat and names (mods only)', async () => {
+  it('repeat', async () => {
     const { store, rsvp, ctx, mk } = setup();
     const e = mk();
     const m = make(store, rsvp, ctx);
     await m.handle(fakeModal(mgmtId('repeat-submit', e.id), 'host', { repeat: 'biweekly' }).i);
     expect(rsvp.getEvent(e.id)!.repeat).toBe('biweekly');
-    const notMod = fakeModal(mgmtId('names-submit', e.id), 'host', {});
-    await m.handle(notMod.i);
-    expect(notMod.replies[0]).toMatch(/Only mods/);
   });
 
-  it('display name overrides show in lists', () => {
+  it('lists show the server name, refreshed when it changes; nobody can rename anyone', () => {
     const { rsvp, mk } = setup();
     const e = mk();
-    rsvp.join(e, { userId: 'u', displayName: 'Starlightisanidiot', source: 'button' });
-    const row = rsvp.roster(e).going[0];
-    rsvp.setNameOverride('u', 'Joel');
-    expect(rsvp.nameFor(row)).toBe('Joel');
-    rsvp.setNameOverride('u', null);
-    expect(rsvp.nameFor(row)).toBe('Starlightisanidiot');
+    const other = mk(1);
+    rsvp.join(e, { userId: 'u', displayName: 'Starlight', source: 'button' });
+    rsvp.join(other, { userId: 'u', displayName: 'Starlight', source: 'button' });
+    expect(rsvp.openSignupUserIds()).toEqual(['u']);
+    expect(rsvp.updateName('u', 'Joel').sort()).toEqual([e.id, other.id].sort());
+    expect(rsvp.nameFor(rsvp.roster(e).going[0])).toBe('Joel');
+    expect(rsvp.updateName('u', 'Joel')).toEqual([]); // no change, no redraw
+    expect((rsvp as unknown as Record<string, unknown>).setNameOverride).toBeUndefined();
   });
 });
