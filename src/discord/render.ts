@@ -29,6 +29,36 @@ export interface RenderCtx {
   rsvp: RsvpService;
   timezone: string;
   guildId: string;
+  /** https link to a single event's .ics (opens Apple Calendar's Add sheet). Only when the website is on. */
+  icsUrl?: (event: EventRow) => string;
+}
+
+/** "Add to Google Calendar" (always) and "Add to Apple Calendar" (when the website is on) link buttons. */
+export function calendarButtons(ctx: RenderCtx, event: EventRow): ButtonBuilder[] {
+  if (event.status !== 'scheduled' && event.status !== 'active') return [];
+  const out = [
+    new ButtonBuilder()
+      .setStyle(ButtonStyle.Link)
+      .setLabel('Add to Google Calendar')
+      .setURL(
+        googleAddLink({
+          title: event.title,
+          startAt: event.startAt,
+          endAt: event.endAt,
+          description: event.description,
+          location: event.location,
+          url: `https://discord.com/events/${event.guildId}/${event.discordEventId}`,
+        }),
+      ),
+  ];
+  if (ctx.icsUrl) out.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('Add to Apple Calendar').setURL(ctx.icsUrl(event)));
+  return out;
+}
+
+/** The calendar buttons as their own row, for replies and DMs. */
+export function calendarRow(ctx: RenderCtx, event: EventRow) {
+  const buttons = calendarButtons(ctx, event);
+  return buttons.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(buttons)] : [];
 }
 
 function names(ctx: RenderCtx, event: EventRow, rows: Roster['going']): string {
@@ -208,23 +238,7 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
   if (links.websiteUrl && links.canManage) {
     row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('⚙️ Settings').setURL(`${links.websiteUrl}/events/${event.id}`));
   }
-  if (event.status === 'scheduled' || event.status === 'active') {
-    row.addComponents(
-      new ButtonBuilder()
-        .setStyle(ButtonStyle.Link)
-        .setLabel('Add to Google Calendar')
-        .setURL(
-          googleAddLink({
-            title: event.title,
-            startAt: event.startAt,
-            endAt: event.endAt,
-            description: event.description,
-            location: event.location,
-            url: `https://discord.com/events/${event.guildId}/${event.discordEventId}`,
-          }),
-        ),
-    );
-  }
+  row.addComponents(calendarButtons(ctx, event));
   // The website's calendar page has the "Sync to my calendar" links (Google / Apple subscribe).
   if (links.websiteUrl) {
     row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('🗓️ Calendar & sync').setURL(`${links.websiteUrl}/calendar`));
@@ -289,8 +303,11 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
   return lines.join('\n').slice(0, 2000);
 }
 
-/** Join / Leave / Edit under the thread's first message (Edit = the #event-management form; host and mods only). */
-export function forumButtons(event: EventRow) {
+/**
+ * Join / Leave / Edit under the thread's first message (Edit = the #event-management form; host and mods only),
+ * then Add to Google Calendar / Add to Apple Calendar on a second row.
+ */
+export function forumButtons(event: EventRow, ctx?: RenderCtx) {
   if (event.status !== 'scheduled' && event.status !== 'active') return [];
   return [
     new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -298,6 +315,7 @@ export function forumButtons(event: EventRow) {
       new ButtonBuilder().setCustomId(customId('leave', event.id)).setLabel('Leave').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId(`mgmt:edit:${event.id}`).setLabel('Edit').setStyle(ButtonStyle.Secondary),
     ),
+    ...(ctx ? calendarRow(ctx, event) : []),
   ];
 }
 

@@ -74,7 +74,7 @@ export class Forum {
     const tag = this.tags.get(forumTagFor(event, full));
     const thread = await forum.threads.create({
       name: forumThreadName(event, full, this.ctx.timezone),
-      message: { content: forumStarter(this.ctx, event), components: forumButtons(event), allowedMentions: { parse: [] } },
+      message: { content: forumStarter(this.ctx, event), components: forumButtons(event, this.ctx), allowedMentions: { parse: [] } },
       appliedTags: tag ? [tag] : [],
     });
     const row = this.store.setForumThread(event.id, thread.id);
@@ -128,7 +128,7 @@ export class Forum {
 
       const starter = await thread.fetchStarterMessage().catch(() => null);
       const content = forumStarter(this.ctx, fresh);
-      const components = forumButtons(fresh);
+      const components = forumButtons(fresh, this.ctx);
       const buttonsChanged = starter ? starter.components.length !== components.length : false;
       if (starter && starter.author.id === this.client.user?.id && (starter.content !== content || buttonsChanged)) {
         await starter.edit({ content, components, allowedMentions: { parse: [] } });

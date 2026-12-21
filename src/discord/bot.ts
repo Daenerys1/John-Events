@@ -33,8 +33,9 @@ import type { Directory, Member } from '../web/server.js';
 import { GoogleSheets } from '../google/sheets.js';
 import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit, type NewDiscordEvent } from './actions.js';
 import { repeatFromDiscord } from '../events/recurrence.js';
-import { boardPages, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
-import { buttonReply, interestedDm, promotedDm } from './text.js';
+import { boardPages, calendarRow, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
+import { CALENDAR_HINT, buttonReply, interestedDm, promotedDm } from './text.js';
+import { eventIcsSig } from '../web/session.js';
 
 type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
 
@@ -63,7 +64,14 @@ export class EventBot {
     });
     this.store = new EventStore(db);
     this.rsvp = new RsvpService(db);
-    this.ctx = { rsvp: this.rsvp, timezone: config.timezone, guildId: config.guildId };
+    const web = config.web;
+    const site = config.websiteUrl;
+    this.ctx = {
+      rsvp: this.rsvp,
+      timezone: config.timezone,
+      guildId: config.guildId,
+      icsUrl: web && site ? (e) => `${site}/ics/${e.id}/${eventIcsSig(web.sessionSecret, e.id)}.ics` : undefined,
+    };
     this.board = new PagedChannel(this.client, db, config.eventsChannelId, () => boardPages(this.ctx, this.store.upcoming()));
     this.forum = new Forum(this.client, this.store, this.ctx, config.forumChannelId);
     this.timers = new Timers(this.client, config, this.store, this.rsvp, this.ctx, {
@@ -182,7 +190,7 @@ export class EventBot {
     c.on(
       Events.InteractionCreate,
       guard('interaction', async (i) => {
-        if ((i.isButton() || i.isModalSubmit()) && i.customId.startsWith('mgmt:')) {
+        if ((i.isButton() || i.isModalSubmit() || i.isStringSelectMenu()) && i.customId.startsWith('mgmt:')) {
           if (!i.inCachedGuild()) return;
           await this.manage.handle(i);
           return;
@@ -270,7 +278,7 @@ export class EventBot {
     const displayName = await this.displayName(user);
     const res = this.rsvp.join(event, { userId: user.id, displayName, source: 'interested' });
     const dm = interestedDm(res.outcome, event.title);
-    if (dm) await this.dm(user.id, dm);
+    if (dm) await this.dm(user.id, this.withCalendar(dm, event, res.outcome));
     await this.handleResult(event, res, user.id);
   }
 
@@ -314,7 +322,13 @@ export class EventBot {
           ? this.rsvp.maybe(event, actor)
           : this.rsvp.leave(event, actor);
 
-    await i.reply({ content: buttonReply(res.outcome, event.title), flags: MessageFlags.Ephemeral });
+    // A fresh signup gets the calendar buttons with its confirmation.
+    const signedUp = res.changed && (res.outcome === 'going' || res.outcome === 'waitlist' || res.outcome === 'maybe');
+    await i.reply({
+      content: buttonReply(res.outcome, event.title) + (signedUp ? `\n${CALENDAR_HINT}` : ''),
+      components: signedUp ? calendarRow(this.ctx, event) : [],
+      flags: MessageFlags.Ephemeral,
+    });
     await this.handleResult(event, res, i.user.id);
   }
 
@@ -435,6 +449,12 @@ export class EventBot {
     const ch = await this.client.channels.fetch(id);
     if (!ch?.isTextBased() || ch.isDMBased()) throw new Error(`Channel ${id} is not a server text channel`);
     return ch as TextChannel;
+  }
+
+  /** Signup DMs carry the Add to Google / Apple Calendar buttons. */
+  private withCalendar(text: string, event: EventRow, outcome: string): MessageCreateOptions {
+    if (outcome !== 'going' && outcome !== 'waitlist') return { content: text };
+    return { content: `${text}\n\n${CALENDAR_HINT}`, components: calendarRow(this.ctx, event) };
   }
 
   private async dm(userId: string, message: string | MessageCreateOptions): Promise<boolean> {
@@ -613,7 +633,7 @@ export class EventBot {
       });
       if (!quiet) {
         const dm = interestedDm(res.outcome, fresh.title);
-        if (dm) await this.dm(id, dm);
+        if (dm) await this.dm(id, this.withCalendar(dm, fresh, res.outcome));
       }
       if (res.outcome === 'going') this.forum.addGoing(fresh, [id]);
       await this.notifyPromoted(fresh, res.promoted);
