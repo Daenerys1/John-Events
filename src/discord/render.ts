@@ -17,6 +17,7 @@ import type { Roster, RsvpService } from '../rsvp/service.js';
 import { boardDate, discordTs, shortDate } from '../util/time.js';
 import { repeatLabel } from '../events/recurrence.js';
 import { endsAt, isLive } from '../events/store.js';
+import { categoryEmoji, type PotluckItem } from '../events/potluck.js';
 
 export const ACCENT = 0x5865f2;
 
@@ -317,7 +318,8 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
   if (roles.length) lines.push(roleSummary(roles));
   // Mentions (like the old bot) but never pings: posted and edited with allowedMentions { parse: [] }.
   // Keep the whole message under Discord's 2000 chars without cutting a mention in half.
-  let budget = 1900 - lines.join('\n').length;
+  const potluck = potluckLines(ctx, event, roster, 600);
+  let budget = 1900 - lines.join('\n').length - potluck.join('\n').length;
   const list = (title: string, rows: Pick<Roster['going'][number], 'userId'>[]) => {
     if (!rows.length) return;
     title = escapeMarkdown(title);
@@ -350,8 +352,64 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
   }
   list('Maybe', roster.maybe);
   list('Waitlist', roster.waitlist);
+  if (potluck.length) lines.push('', ...potluck);
   if (event.status === 'finished') lines.push('', 'This event is over. Thanks for coming!');
   return lines.join('\n').slice(0, 2000);
+}
+
+/**
+ * "🍲 Potluck" in the thread's first message, like the old bot: each category with a count, then who brings what.
+ * Read from the sheet every couple of minutes (`syncPotluckItems`). A name that matches someone signed up becomes their
+ * mention (never a ping: the message is edited with no mentions allowed). Cut to `max` characters.
+ */
+export function potluckLines(ctx: RenderCtx, event: EventRow, roster: Roster, max: number): string[] {
+  if (!event.potluckEnabled || !event.potluckSheetUrl) return [];
+  let items: PotluckItem[] = [];
+  try {
+    items = JSON.parse(event.potluckItems ?? '[]') as PotluckItem[];
+  } catch {
+    items = [];
+  }
+  const out = ['🍲 **Potluck**'];
+  if (!items.length) return [...out, `Nobody’s said what they’re bringing yet. Add yours: <${event.potluckSheetUrl}>`];
+
+  const byName = new Map<string, string>();
+  for (const r of [...roster.going, ...roster.maybe, ...roster.waitlist]) {
+    for (const n of [ctx.rsvp.nameFor(r), r.displayName]) if (n) byName.set(n.toLowerCase(), r.userId);
+  }
+  const who = (name: string) => {
+    const id = byName.get(name.toLowerCase());
+    return id ? `<@${id}>` : `**${escapeMarkdown(name)}**`;
+  };
+  const groups = new Map<string, { label: string; items: PotluckItem[] }>();
+  for (const it of items) {
+    const label = it.category || 'Other';
+    const key = label.toLowerCase();
+    if (!groups.has(key)) groups.set(key, { label, items: [] });
+    groups.get(key)!.items.push(it);
+  }
+  let used = out[0].length;
+  let shown = 0;
+  for (const g of groups.values()) {
+    const emoji = categoryEmoji(g.label);
+    const rows = [
+      `${emoji} **${escapeMarkdown(g.label)}** ${g.items.length}`,
+      ...g.items.map((it) => {
+        const qty = it.qty && it.qty !== '1' ? ` ×${escapeMarkdown(it.qty)}` : '';
+        return `${emoji} ${who(it.name)} ${escapeMarkdown(it.item)}${qty}`.trimEnd();
+      }),
+    ];
+    for (const [n, line] of rows.entries()) {
+      if (used + line.length + 1 > max - 40) {
+        out.push(`…and ${items.length - shown} more on the sheet: <${event.potluckSheetUrl}>`);
+        return out;
+      }
+      used += line.length + 1;
+      out.push(line);
+      if (n > 0) shown++;
+    }
+  }
+  return out;
 }
 
 /**

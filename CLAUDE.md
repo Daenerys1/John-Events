@@ -165,6 +165,11 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
    the forum post, linked on the Details card and website. Off = unpinned, sheet kept; on again reuses it.
    One "bring something" reminder 24h before (or right away if turned on later), tagging Going (timers `remind-potluck`).
    Recurring rollover empties the sheet rows. The OAuth app must be **published** or Google expires the token in 7 days.
+   The forum post's first message also lists what people bring (`potluckLines` in render.ts, like the old bot):
+   "🍲 **Potluck**", each category with a count ("🥤 **Drinks** 2", emoji from `src/events/potluck.ts`), then
+   "🥤 Name Item ×Qty" (a name matching someone signed up becomes their mention, never pinged). Google doesn't push
+   edits, so `EventActions.syncPotluckItems` re-reads open sheets every 2 minutes and redraws only on change
+   (`potluck_items` column, cleared on rollover).
 8. ✅ Calendar (`/calendar` on the website, `GET /api/calendar?month=YYYY-MM`, `src/events/calendar.ts`): month grid for
    every signed-in member (not just hosts), Sunday first, server timezone. Shows each event's own date, finished and
    cancelled ones (dimmed / struck), plus future dates of repeating events (dashed, no counts; same wall-clock time as

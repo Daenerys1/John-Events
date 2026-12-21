@@ -47,6 +47,8 @@ export const events = sqliteTable(
     potluckMessageId: text('potluck_message_id'),
     /** "Bring something" reminder sent for the current occurrence. */
     potluckReminderSent: integer('potluck_reminder_sent', { mode: 'boolean' }).notNull().default(false),
+    /** Last read of the sheet's rows (JSON PotluckItem[]), shown in the forum post's first message. */
+    potluckItems: text('potluck_items'),
     /** "Happening now" notice in #events: posted for this occurrence, and its message (deleted when it ends). */
     liveAnnounced: integer('live_announced', { mode: 'boolean' }).notNull().default(false),
     liveMessageId: text('live_message_id'),

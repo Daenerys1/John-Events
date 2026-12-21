@@ -42,6 +42,8 @@ type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
 
 /** How often everyone's server name is re-read. */
 const NAME_REFRESH_MS = 15 * 60_000;
+/** How often potluck sheets are re-read for the thread's Potluck list. */
+const POTLUCK_SYNC_MS = 2 * 60_000;
 
 export class EventBot {
   readonly client: Client;
@@ -218,6 +220,10 @@ export class EventBot {
           // Server nicknames change: re-read everyone's name now and every 15 minutes.
           void this.refreshNames().catch((e) => log.error('Name refresh failed', e));
           setInterval(() => void this.refreshNames().catch((e) => log.error('Name refresh failed', e)), NAME_REFRESH_MS).unref();
+          // Potluck sheets: Google doesn't tell us about edits, so re-read them every couple of minutes.
+          const potluck = () => void this.actions.syncPotluckItems().catch((e) => log.error('Potluck sheet sync failed', e));
+          potluck();
+          setInterval(potluck, POTLUCK_SYNC_MS).unref();
         });
     });
 
