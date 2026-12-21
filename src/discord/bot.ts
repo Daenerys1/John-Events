@@ -40,6 +40,9 @@ import { allowedRoles, orList, passesGate } from '../events/gate.js';
 
 type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
 
+/** How often everyone's server name is re-read. */
+const NAME_REFRESH_MS = 15 * 60_000;
+
 export class EventBot {
   readonly client: Client;
   private readonly store: EventStore;
@@ -184,7 +187,12 @@ export class EventBot {
         .catch((e) => log.error('Forum setup failed', e))
         .then(() => this.reconcile())
         .catch((e) => log.error('Startup sync failed', e))
-        .finally(() => this.timers.start());
+        .finally(() => {
+          this.timers.start();
+          // Server nicknames change: re-read everyone's name now and every 15 minutes.
+          void this.refreshNames().catch((e) => log.error('Name refresh failed', e));
+          setInterval(() => void this.refreshNames().catch((e) => log.error('Name refresh failed', e)), NAME_REFRESH_MS).unref();
+        });
     });
 
     const guard =
@@ -332,6 +340,7 @@ export class EventBot {
       return;
     }
     const displayName = i.inCachedGuild() ? i.member.displayName : (i.user.globalName ?? i.user.username);
+    this.noteName(i.user.id, displayName);
     const actor = { userId: i.user.id, displayName, source: 'button' as const };
     const res =
       parsed.action === 'join'
@@ -519,6 +528,33 @@ export class EventBot {
       log.warn(`Couldn't DM ${userId}`, e);
       return false;
     }
+  }
+
+  /** Saves someone's current server name on their signups and redraws the lists it changed. */
+  private noteName(userId: string, name: string) {
+    for (const id of this.rsvp.updateName(userId, name)) {
+      const e = this.rsvp.getEvent(id);
+      if (e) void this.afterChange(e).catch((err) => log.warn(`Redraw after a name change failed for #${id}`, err));
+    }
+  }
+
+  /**
+   * Re-reads the server name (nickname, else display name, else username) of everyone signed up for an open event.
+   * Without the privileged Server Members intent the bot isn't told about nickname changes, so it checks itself.
+   */
+  private async refreshNames() {
+    const g = await this.guild();
+    const touched = new Set<number>();
+    for (const userId of this.rsvp.openSignupUserIds()) {
+      const m = await g.members.fetch({ user: userId, force: true }).catch(() => null);
+      if (!m) continue;
+      for (const id of this.rsvp.updateName(userId, m.displayName)) touched.add(id);
+    }
+    for (const id of touched) {
+      const e = this.rsvp.getEvent(id);
+      if (e) await this.afterChange(e);
+    }
+    if (touched.size) log.info(`Updated names on ${touched.size} event(s)`);
   }
 
   private async displayName(user: User): Promise<string> {

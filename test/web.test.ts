@@ -246,9 +246,8 @@ describe('API', () => {
     expect(r.json().event.status).toBe('cancelled');
   });
 
-  it('display names are mod only', async () => {
-    expect((await ctx.app.inject({ method: 'POST', url: '/api/names', headers: as(HOST), payload: { userId: RANDO, name: 'R' } })).statusCode).toBe(403);
-    expect((await ctx.app.inject({ method: 'POST', url: '/api/names', headers: as(MOD), payload: { userId: RANDO, name: 'R' } })).statusCode).toBe(200);
+  it('renaming people is gone, even for mods', async () => {
+    expect((await ctx.app.inject({ method: 'POST', url: '/api/names', headers: as(MOD), payload: { userId: RANDO, name: 'R' } })).statusCode).toBe(404);
   });
 });
 

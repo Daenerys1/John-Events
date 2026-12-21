@@ -91,12 +91,6 @@ export const optOuts = sqliteTable(
   (t) => [primaryKey({ columns: [t.eventId, t.userId] })],
 );
 
-/** Admin-set names shown in RSVP lists instead of usernames (build step 5 adds the UI). */
-export const nameOverrides = sqliteTable('name_overrides', {
-  userId: text('user_id').primaryKey(),
-  displayName: text('display_name').notNull(),
-});
-
 /** Messages the bot owns for the #events board, in page order. */
 export const boardMessages = sqliteTable(
   'board_messages',

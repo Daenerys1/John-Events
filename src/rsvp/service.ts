@@ -1,10 +1,9 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { RoleService } from '../events/roles.js';
 import {
   eventLog,
   events,
-  nameOverrides,
   optOuts,
   rsvps,
   type EventRow,
@@ -97,10 +96,34 @@ export class RsvpService {
     };
   }
 
-  /** Name to show in lists: admin override, else the snapshot taken when they last acted. */
+  /**
+   * Name to show in lists: their server name (nickname, else Discord display name, else username), as last seen.
+   * Kept fresh by the bot (`refreshNames`). Nobody can rename anyone else.
+   */
   nameFor(row: Pick<RsvpRow, 'userId' | 'displayName'>): string {
-    const o = this.db.select().from(nameOverrides).where(eq(nameOverrides.userId, row.userId)).get();
-    return o?.displayName ?? row.displayName;
+    return row.displayName;
+  }
+
+  /** Everyone signed up for any open event (for refreshing names). */
+  openSignupUserIds(): string[] {
+    const rows = this.db
+      .selectDistinct({ userId: rsvps.userId })
+      .from(rsvps)
+      .innerJoin(events, eq(rsvps.eventId, events.id))
+      .where(inArray(events.status, ['scheduled', 'active']))
+      .all();
+    return rows.map((r) => r.userId);
+  }
+
+  /** Saves someone's current server name on all their signups. Returns the events whose lists changed. */
+  updateName(userId: string, displayName: string): number[] {
+    const changed = this.db
+      .update(rsvps)
+      .set({ displayName })
+      .where(and(eq(rsvps.userId, userId), ne(rsvps.displayName, displayName)))
+      .returning({ eventId: rsvps.eventId })
+      .all();
+    return [...new Set(changed.map((c) => c.eventId))];
   }
 
   isFull(event: EventRow): boolean {
@@ -205,18 +228,6 @@ export class RsvpService {
     });
   }
 
-  /** Admin display-name override; null clears it. */
-  setNameOverride(userId: string, displayName: string | null) {
-    if (displayName) {
-      this.db
-        .insert(nameOverrides)
-        .values({ userId, displayName })
-        .onConflictDoUpdate({ target: nameOverrides.userId, set: { displayName } })
-        .run();
-    } else {
-      this.db.delete(nameOverrides).where(eq(nameOverrides.userId, userId)).run();
-    }
-  }
 
   hasOptedOut(eventId: number, userId: string): boolean {
     return !!this.db

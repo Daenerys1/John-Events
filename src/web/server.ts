@@ -665,14 +665,6 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     return detail(ok.e, ok.me);
   });
 
-  // Display names (mods)
-  app.post('/api/names', async (req: FastifyRequest<{ Body: { userId: string; name: string | null } }>, reply) => {
-    const me = requireMember(req, reply);
-    if (!me) return;
-    if (!me.isMod) return reply.code(403).send({ error: 'Only mods can change display names.' });
-    await actions.setName(String(req.body?.userId ?? ''), req.body?.name ?? null);
-    return { ok: true };
-  });
 
   // ------------------------------------------------------------ the React app
 

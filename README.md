@@ -115,7 +115,7 @@ Short version, in an admin PowerShell in the project folder: `powershell -Execut
 - #event-management: **Create an event** (top and bottom; makes a real Discord event), **🌐 Advanced Settings**
   (website link, hosts and mods only), Edit (try `When` = `7/11 8pm`), Repeat, Close signups, End (while it's on),
   Cancel (with a message), and under
-  More…: Announce, Add / remove people, Display names (mods only; e.g. show "Joel" instead of a username).
+  More…: Announce, Add / remove people. Names in lists are people's server nicknames.
 - Website: open an event, flip **Roles** on and add e.g. "Setup (6:00)" with a cap. The Details card in Discord gets
   a role picker. Try a Message (forum or DM) and a Poll (posts a native Discord poll in the forum post).
 - Potluck: after the Google setup, flip **Potluck sheet** on for an event on the website. A pinned sheet link shows up

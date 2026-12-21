@@ -479,10 +479,6 @@ export class EventActions {
     await this.bridge.afterChange(this.rsvp.getEvent(e.id) ?? e);
   }
 
-  async setName(userId: string, name: string | null) {
-    this.rsvp.setNameOverride(userId, name?.trim().slice(0, 32) || null);
-    await this.bridge.refreshAll();
-  }
 
   // ---- helpers
 

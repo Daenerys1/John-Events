@@ -69,7 +69,10 @@ Close signups, End (while live) or More…, Cancel (red). Create an event = pop-
 (2h long, hosted by the clicker; needs Create Events or mod). Advanced Settings is a normal button that privately
 replies with the website link for hosts (of any open event) and mods, and a polite no for everyone else.
 
-**Names**: lists show short display names (admin overridable, `name_overrides` table); reminders ping the real accounts.
+**Names**: lists show each person's server name (nickname, else Discord display name, else username), saved on their
+RSVP rows and re-read every 15 minutes and whenever they click (`refreshNames` / `noteName` in bot.ts; the bot has no
+Server Members intent, so it isn't told about nickname changes). Nobody can rename anyone: the old Display names
+override was removed (Dec 21, abuse) and its table dropped. Reminders ping the real accounts.
 
 ## Waitlist and recurring
 
@@ -136,8 +139,8 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
      the change to the Discord event and re-arms reminders if the time moved.
    - Repeat sets our `repeat` (refused if the Discord event has its own repeat rule). Cancel takes an optional message,
      cancels the Discord event, and posts in the forum post tagging everyone signed up.
-   - More… → Announce (tags Going, or Going + Maybe), Add / remove people (bypasses closed signups), Display names
-     (mods only, global `name_overrides`). Posts go to the forum post, or #event-reminders if there's no post.
+   - More… → Announce (tags Going, or Going + Maybe), Add / remove people (bypasses closed signups).
+     Posts go to the forum post, or #event-reminders if there's no post.
 6. ✅ Website (`src/web/server.ts` Fastify API + `web/` React app built to `dist/site`, served by the bot when
    `WEBSITE_URL`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `SESSION_SECRET` are set):
    - Discord OAuth (`identify`), must be a server member; signed cookie session (`src/web/session.ts`). Non-GET `/api`
