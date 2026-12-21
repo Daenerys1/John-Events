@@ -73,8 +73,10 @@ replies with the website link for hosts (of any open event) and mods, and a poli
 
 **Names**: lists show each person's server name (nickname, else Discord display name, else username), saved on their
 RSVP rows and re-read every 15 minutes and whenever they click (`refreshNames` / `noteName` in bot.ts; the bot has no
-Server Members intent, so it isn't told about nickname changes). Nobody can rename anyone: the old Display names
-override was removed (Dec 21, abuse) and its table dropped. Reminders ping the real accounts.
+Server Members intent, so it isn't told about nickname changes). **Only server admins** (Discord Administrator
+permission) can rename someone (`name_overrides`, `EventActions.setName`): #event-management More… → ✏️ Rename someone,
+or "rename" in the website roster (`POST /api/events/:id/name`, admins see the real server name beside it). Hosts and
+mods can't (a rename got abused, Dec 21). Every rename is in the event's Log. Reminders ping the real accounts.
 
 ## Waitlist and recurring
 

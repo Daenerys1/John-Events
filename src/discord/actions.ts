@@ -482,6 +482,19 @@ export class EventActions {
     return res.outcome;
   }
 
+  /**
+   * Admins only (the caller checks): show someone under another name in every list; empty goes back to their server
+   * name. Logged on the event it was done from, so there's a trail.
+   */
+  async setName(e: EventRow, userId: string, name: string | null, actorId: string, via: Via) {
+    const clean = name?.replace(/\s+/g, ' ').trim().slice(0, 32) || null;
+    const before = this.rsvp.nameOverride(userId) ?? (await this.bridge.displayName(userId));
+    this.rsvp.setNameOverride(userId, clean);
+    this.store.log(e.id, clean ? `renamed ${before} → ${clean}` : `reset ${before} to their server name`, via, actorId);
+    await this.bridge.refreshAll();
+    return clean;
+  }
+
   /** Redraw everything that shows the event (after role changes and the like). */
   async refresh(e: EventRow) {
     await this.bridge.afterChange(this.rsvp.getEvent(e.id) ?? e);

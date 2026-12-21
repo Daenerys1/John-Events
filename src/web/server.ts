@@ -24,6 +24,8 @@ export interface Member {
   name: string;
   avatarUrl: string | null;
   isMod: boolean;
+  /** Administrator permission: the only people who can rename. */
+  isAdmin: boolean;
 }
 
 /** Live lookups in the Discord server, provided by the bot. */
@@ -214,6 +216,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     const person = (row: (typeof r.going)[number]) => ({
       userId: row.userId,
       name: rsvp.nameFor(row),
+      serverName: row.displayName,
       isHost: row.userId === e.hostId,
       at: row.createdAt,
       source: row.source,
@@ -283,7 +286,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       roster: { going: r.going.map(person), maybe: r.maybe.map(person), waitlist: r.waitlist.map(person) },
       roles,
       log,
-      me: { id: me.id, isMod: me.isMod, isHost: me.id === e.hostId },
+      me: { id: me.id, isMod: me.isMod, isAdmin: me.isAdmin, isHost: me.id === e.hostId },
       limits: LIMITS,
     };
   };
@@ -538,6 +541,17 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     if (directory.roles && ids.some((id) => !known.has(id))) throw new UserError('One of those roles isn’t in the server anymore.');
     const row = await actions.setAllowedRoles(ok.e, ids, ok.me.id, 'web');
     return detail(row, ok.me);
+  });
+
+  // Renaming: server admins only (Dec 21: renaming got abused, so mods and hosts can't).
+  app.post('/api/events/:id/name', async (req: FastifyRequest<{ Params: { id: string }; Body: { userId?: unknown; name?: unknown } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    if (!ok.me.isAdmin) return reply.code(403).send({ error: 'Only server admins can rename people.' });
+    const userId = String(req.body?.userId ?? '');
+    if (!/^\d{5,25}$/.test(userId)) throw new UserError('Pick someone to rename.');
+    await actions.setName(ok.e, userId, typeof req.body?.name === 'string' ? req.body.name : null, ok.me.id, 'web');
+    return detail(rsvp.getEvent(ok.e.id) ?? ok.e, ok.me);
   });
 
   app.get('/api/roles', async (req, reply) => {

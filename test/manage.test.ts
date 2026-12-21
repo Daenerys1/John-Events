@@ -4,7 +4,7 @@ import { DateTime } from 'luxon';
 import { openDb } from '../src/db/client.js';
 import { EventStore } from '../src/events/store.js';
 import { RsvpService } from '../src/rsvp/service.js';
-import { Management, isMod, managementPages, mgmtId, parseMgmtId } from '../src/discord/manage.js';
+import { Management, isAdmin, isMod, managementPages, mgmtId, parseMgmtId } from '../src/discord/manage.js';
 import { EventActions } from '../src/discord/actions.js';
 import type { Config } from '../src/config.js';
 
@@ -99,6 +99,7 @@ describe('Management actions', () => {
         fields: {
           getTextInputValue: (k: string) => fields[k] ?? '',
           getStringSelectValues: (k: string) => [fields[k]],
+          getSelectedUsers: (k: string) => new Map(fields[k] ? [[fields[k], { id: fields[k] }]] : []),
         },
         reply: async (m: { content: string }) => replies.push(m.content),
         deferReply: async () => {},
@@ -268,7 +269,25 @@ describe('Management actions', () => {
     expect(rsvp.getEvent(e.id)!.repeat).toBe('biweekly');
   });
 
-  it('lists show the server name, refreshed when it changes; nobody can rename anyone', () => {
+  it('renaming is for server admins only (not hosts or mods)', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const e = mk();
+    rsvp.join(e, { userId: 'u', displayName: 'Starlight', source: 'button' });
+    const m = make(store, rsvp, ctx);
+    const host = fakeModal(mgmtId('names-submit', e.id), 'host', { user: 'u', name: 'Bad' });
+    await m.handle(host.i);
+    const mod = fakeModal(mgmtId('names-submit', e.id), 'mod', { user: 'u', name: 'Bad' }, [P.ManageEvents]);
+    await m.handle(mod.i);
+    expect(host.replies[0]).toMatch(/Only server admins/);
+    expect(mod.replies[0]).toMatch(/Only server admins/);
+    expect(rsvp.nameFor(rsvp.roster(e).going[0])).toBe('Starlight');
+    const admin = fakeModal(mgmtId('names-submit', e.id), 'admin', { user: 'u', name: 'Joel' }, [P.Administrator]);
+    await m.handle(admin.i);
+    expect(rsvp.nameFor(rsvp.roster(e).going[0])).toBe('Joel');
+    expect(isAdmin({ permissions: new PermissionsBitField([P.ManageGuild]) } as never)).toBe(false);
+  });
+
+  it('lists show the server name, refreshed when it changes', () => {
     const { rsvp, mk } = setup();
     const e = mk();
     const other = mk(1);
@@ -278,7 +297,6 @@ describe('Management actions', () => {
     expect(rsvp.updateName('u', 'Joel').sort()).toEqual([e.id, other.id].sort());
     expect(rsvp.nameFor(rsvp.roster(e).going[0])).toBe('Joel');
     expect(rsvp.updateName('u', 'Joel')).toEqual([]); // no change, no redraw
-    expect((rsvp as unknown as Record<string, unknown>).setNameOverride).toBeUndefined();
   });
 });
 

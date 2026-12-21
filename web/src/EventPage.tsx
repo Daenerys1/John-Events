@@ -445,6 +445,8 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
   const sorted = (list: Person[]) =>
     sort === 'az' ? [...list].sort((a, b) => Number(b.isHost) - Number(a.isHost) || a.name.localeCompare(b.name)) : list;
   const remove = (p: Person) => run(() => api.removePerson(e.id, p.userId), () => `${p.name} is off the list.`);
+  const [renaming, setRenaming] = useState<Person | null>(null);
+  const [newName, setNewName] = useState('');
 
   const list = (people: Person[], empty: string) =>
     people.length === 0 ? (
@@ -455,7 +457,19 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
           <li key={p.userId}>
             <span className="grow">
               {p.name} {p.isHost && <span className="badge">HOST</span>}
+              {d.me.isAdmin && p.name !== p.serverName && <span className="muted small"> (server name: {p.serverName})</span>}
             </span>
+            {d.me.isAdmin && (
+              <button
+                className="link small"
+                onClick={() => {
+                  setRenaming(p);
+                  setNewName(p.name === p.serverName ? '' : p.name);
+                }}
+              >
+                rename
+              </button>
+            )}
             {!p.isHost && (
               <button className="link small" onClick={() => remove(p)}>
                 remove
@@ -486,6 +500,20 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
       <h3>Maybe ({d.roster.maybe.length})</h3>
       {list(d.roster.maybe, 'Nobody.')}
       <AddPerson d={d} run={run} />
+      {renaming && (
+        <Dialog
+          text={`What name should show for ${renaming.serverName} in every event list? Only admins can do this, and it's logged.`}
+          okText="Save"
+          onCancel={() => setRenaming(null)}
+          onOk={() => {
+            const p = renaming;
+            setRenaming(null);
+            void run(() => api.setName(e.id, p.userId, newName.trim() || null), () => 'Name updated.');
+          }}
+        >
+          <input value={newName} maxLength={32} placeholder="Leave empty for their server name" onChange={(x) => setNewName(x.target.value)} />
+        </Dialog>
+      )}
     </Section>
   );
 }

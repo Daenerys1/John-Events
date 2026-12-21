@@ -64,6 +64,13 @@
       "when": 1797815193436,
       "tag": "0008_drop_name_overrides",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797819163456,
+      "tag": "0009_name_overrides_admin",
+      "breakpoints": true
     }
   ]
 }

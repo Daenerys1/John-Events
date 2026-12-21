@@ -3,6 +3,7 @@ export interface Me {
   name: string;
   avatarUrl: string | null;
   isMod: boolean;
+  isAdmin: boolean;
 }
 
 export interface EventSummary {
@@ -50,6 +51,8 @@ export interface CalendarMonth {
 export interface Person {
   userId: string;
   name: string;
+  /** Their own server name (differs from name when an admin renamed them). */
+  serverName: string;
   isHost: boolean;
   at: number;
   source: string;
@@ -89,7 +92,7 @@ export interface Detail {
   roster: { going: Person[]; maybe: Person[]; waitlist: Person[] };
   roles: { id: number; name: string; cap: number | null; countsTowardGoing: boolean; people: string[] }[];
   log: { at: number; who: string; action: string; via: string }[];
-  me: { id: string; isMod: boolean; isHost: boolean };
+  me: { id: string; isMod: boolean; isAdmin: boolean; isHost: boolean };
   limits: { messageText: number; images: number; imageBytes: number; pollAnswers: number; pollAnswerText: number; pollMaxHours: number };
   warning?: string;
 }
@@ -150,4 +153,5 @@ export const api = {
   editRole: (id: number, roleId: number, body: Partial<{ name: string; cap: number | null; countsTowardGoing: boolean }>) =>
     call<Detail>('PATCH', `/api/events/${id}/roles/${roleId}`, body),
   deleteRole: (id: number, roleId: number) => call<Detail>('DELETE', `/api/events/${id}/roles/${roleId}`),
+  setName: (eventId: number, userId: string, name: string | null) => call<Detail>('POST', `/api/events/${eventId}/name`, { userId, name }),
 };
