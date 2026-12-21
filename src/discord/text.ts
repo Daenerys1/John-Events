@@ -45,3 +45,6 @@ export function interestedDm(outcome: RsvpOutcome, title: string): string | null
 export function promotedDm(title: string): string {
   return `Hey, a spot opened up! You're off the waitlist and in ${b(title)}.`;
 }
+
+/** Under signup confirmations, above the Add to Google / Apple Calendar buttons. */
+export const CALENDAR_HINT = '📅 Want it in your calendar? Tap a button below.';

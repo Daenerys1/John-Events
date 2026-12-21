@@ -13,7 +13,7 @@ import type { EventStore } from '../events/store.js';
 import type { RsvpService } from '../rsvp/service.js';
 import { LIMITS, UserError, type Attachment, type Audience, type Delivery, type EventActions } from '../discord/actions.js';
 import { log } from '../util/log.js';
-import { SESSION_COOKIE, SESSION_DAYS, checkFeedToken, feedToken, makeSession, randomState, readSession } from './session.js';
+import { SESSION_COOKIE, SESSION_DAYS, checkEventIcsSig, checkFeedToken, feedToken, makeSession, randomState, readSession } from './session.js';
 import { buildIcs, type FeedItem } from '../events/ics.js';
 import { localDate } from '../events/recurrence.js';
 
@@ -398,6 +398,39 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         .send(buildIcs(scope === 'mine' ? 'My Discord events' : 'All Discord events', items, now));
     },
   );
+
+  /**
+   * One event as .ics, for the "Add to Apple Calendar" buttons in Discord. Opening it on an iPhone, iPad or Mac shows
+   * Calendar's Add sheet. The signature in the link stops people guessing other events by ID.
+   */
+  app.get('/ics/:id/:file', async (req: FastifyRequest<{ Params: { id: string; file: string } }>, reply) => {
+    const id = Number(req.params.id);
+    const sig = req.params.file.replace(/\.ics$/, '');
+    const e = Number.isInteger(id) ? rsvp.getEvent(id) : null;
+    if (!e || !req.params.file.endsWith('.ics') || !checkEventIcsSig(web.sessionSecret, id, sig)) {
+      return reply.code(404).send({ error: 'Not found.' });
+    }
+    const ics = buildIcs(e.title, [
+      {
+        uid: `${e.id}-${localDate(e.startAt, tz)}@john-events`,
+        startAt: e.startAt,
+        endAt: e.endAt,
+        title: e.title,
+        location: e.location,
+        description: [e.description, e.forumThreadId ? `Forum post: https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : '']
+          .filter(Boolean)
+          .join('\n\n'),
+        url: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
+        cancelled: e.status === 'cancelled',
+      },
+    ]);
+    const filename = e.title.replace(/[^\w -]+/g, '').trim().slice(0, 60) || 'event';
+    return reply
+      .header('content-type', 'text/calendar; charset=utf-8')
+      .header('content-disposition', `inline; filename="${filename}.ics"`)
+      .header('cache-control', 'no-cache')
+      .send(ics);
+  });
 
   app.get('/api/events/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
     const ok = managed(req, reply);

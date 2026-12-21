@@ -275,6 +275,17 @@ describe('calendar feeds and skipping', () => {
     expect((await ctx.app.inject({ url: stranger })).statusCode).toBe(404);
   });
 
+  it('single event .ics for Apple Calendar needs the right signature', async () => {
+    const { eventIcsSig } = await import('../src/web/session.js');
+    const good = await ctx.app.inject({ url: `/ics/${ctx.e.id}/${eventIcsSig(secret, ctx.e.id)}.ics` });
+    expect(good.statusCode).toBe(200);
+    expect(good.headers['content-type']).toContain('text/calendar');
+    expect(good.body).toContain('SUMMARY:Board games');
+    expect(good.body.match(/BEGIN:VEVENT/g)).toHaveLength(1);
+    expect((await ctx.app.inject({ url: `/ics/${ctx.e.id}/${eventIcsSig(secret, ctx.e.id + 1)}.ics` })).statusCode).toBe(404);
+    expect((await ctx.app.inject({ url: `/ics/999/${eventIcsSig(secret, 999)}.ics` })).statusCode).toBe(404);
+  });
+
   it('skip and bring back a date from the settings page', async () => {
     ctx.store.setRepeat(ctx.e.id, 'weekly');
     const d = (await ctx.app.inject({ url: `/api/events/${ctx.e.id}`, headers: as(HOST) })).json();

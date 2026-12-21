@@ -64,6 +64,12 @@ describe('forum', () => {
     expect(ids).toContain('Leave');
     expect(ids).toContain('mgmt:edit:1');
     expect(forumButtons({ ...base, status: 'finished' })).toHaveLength(0);
+    const withCal = JSON.stringify(forumButtons(base, { ...ctx, icsUrl: (e) => `https://x.ts.net/ics/${e.id}/sig.ics` }).map((r) => r.toJSON()));
+    expect(withCal).toContain('Add to Google Calendar');
+    expect(withCal).toContain('Add to Apple Calendar');
+    expect(withCal).toContain('https://x.ts.net/ics/1/sig.ics');
+    // No website: Google only.
+    expect(JSON.stringify(forumButtons(base, ctx).map((r) => r.toJSON()))).not.toContain('Apple');
   });
 
   it('starter stays under 2000 characters with a huge roster and never cuts a mention', () => {

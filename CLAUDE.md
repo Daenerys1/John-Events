@@ -165,6 +165,12 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
      dates left out, cancelled ones marked CANCELLED, UTC times. Calendar page → "📲 Sync to my calendar" (Google
      subscribe link, Apple webcal link, copy link). Details card has an "Add to Google Calendar" link (`googleAddLink`,
      under Discord's 512-char URL limit) and "🗓️ Calendar & sync".
+   - **Add to Google Calendar / Add to Apple Calendar** buttons (`calendarButtons` / `calendarRow` in render.ts) on the
+     Details card, a second row under the forum starter, the Join/Maybe confirmation and the signup DM (with
+     `CALENDAR_HINT`). Apple = `/ics/<id>/<sig>.ics` (single event, `eventIcsSig` HMAC so IDs can't be guessed; only
+     when the website is on), which opens Calendar's Add sheet on iPhone/iPad/Mac.
+   - Create an event → private "Does it repeat?" select (none / weekly / every 2 weeks / monthly, `create-repeat`);
+     picking a repeat explains how to skip a date.
    - **Skip** (`event_skips` table, by local date YYYY-MM-DD; `EventActions.skipDate`): #event-management More… →
      📅 Skip a date (multi-select of the next 10 dates, also brings skipped ones back), and "Coming dates" on the
      website. Skipping the current date moves the Discord event to the next kept date right away (signups stay, note

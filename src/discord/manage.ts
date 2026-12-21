@@ -20,6 +20,7 @@ import {
   type GuildMember,
   type ModalSubmitInteraction,
   type SendableChannels,
+  type StringSelectMenuInteraction,
 } from 'discord.js';
 import type { Config } from '../config.js';
 import type { EventRow, RsvpRow } from '../db/schema.js';
@@ -49,6 +50,7 @@ export type MgmtAction =
   | 'names'
   | 'skip'
   | 'skip-submit'
+  | 'create-repeat'
   | 'edit-submit'
   | 'repeat-submit'
   | 'cancel-submit'
@@ -162,7 +164,7 @@ export function isMod(member: GuildMember, modRoleIds: string[]): boolean {
 
 // ------------------------------------------------------------------ handler
 
-type Interaction = ButtonInteraction<'cached'> | ModalSubmitInteraction<'cached'>;
+type Interaction = ButtonInteraction<'cached'> | ModalSubmitInteraction<'cached'> | StringSelectMenuInteraction<'cached'>;
 
 /** The #event-management buttons and pop-ups. The actual changes live in EventActions (shared with the website). */
 export class Management {
@@ -189,6 +191,7 @@ export class Management {
     }
 
     try {
+      if (i.isStringSelectMenu() && parsed.action === 'create-repeat') return await this.onCreateRepeat(i, event);
       if (i.isButton()) return await this.onButton(i, parsed.action, event, mod);
       if (i.isModalSubmit()) return await this.onModal(i, parsed.action, event);
     } catch (err) {
@@ -249,13 +252,45 @@ export class Management {
         { title: i.fields.getTextInputValue('title'), description, location: i.fields.getTextInputValue('where'), startAt, cap },
         i.user.id,
       );
-      await i.editReply(
-        `Made ${b(row.title)} 🎉 You're the host. It's on #events now; change the length or add a picture on the Discord event itself.`,
-      );
+      await i.editReply({
+        content:
+          `Made ${b(row.title)} 🎉 You're the host. It's on #events now; change the length or add a picture on the Discord event itself.\n\n` +
+          '**Does it repeat?**',
+        components: [
+          new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+            new StringSelectMenuBuilder()
+              .setCustomId(mgmtId('create-repeat', row.id))
+              .setPlaceholder('Does it repeat?')
+              .addOptions(
+                { label: 'Does not repeat', value: 'none', default: true },
+                { label: 'Weekly', value: 'weekly' },
+                { label: 'Every 2 weeks', value: 'biweekly' },
+                { label: 'Monthly', value: 'monthly' },
+              ),
+          ),
+        ],
+      });
     } catch (err) {
       if (!(err instanceof UserError)) throw err;
       await i.editReply(err.message);
     }
+  }
+
+  /** The "Does it repeat?" pick right after Create an event. */
+  private async onCreateRepeat(i: StringSelectMenuInteraction<'cached'>, e: EventRow) {
+    const v = i.values[0] ?? 'none';
+    const repeat = v === 'none' ? null : v;
+    if ((e.repeat ?? null) !== repeat) await this.actions.setRepeat(e, repeat, i.user.id, 'discord');
+    const label = { weekly: 'every week', biweekly: 'every 2 weeks', monthly: 'every month' }[v];
+    return i.update({
+      content: label
+        ? `🔁 ${b(e.title)} repeats **${label}**. After each date, everyone but you is cleared for the next one.\n\n` +
+          '📅 **Can’t make one of the dates?** Skip just that date: in #event-management press **More… → Skip a date**' +
+          (this.config.websiteUrl ? ', or use **Coming dates** on the event’s settings page' : '') +
+          '. Everyone stays signed up, and you can bring a date back the same way.'
+        : `Got it, ${b(e.title)} is a one-off. You can turn on Repeat later from #event-management.`,
+      components: [],
+    });
   }
 
   private createModal() {

@@ -44,3 +44,14 @@ export function checkFeedToken(secret: string, userId: string, token: string): b
   const got = Buffer.from(token);
   return want.length === got.length && timingSafeEqual(want, got);
 }
+
+/** Signature in a single event's .ics link, so event links can't be guessed by counting IDs. */
+export function eventIcsSig(secret: string, eventId: number): string {
+  return createHmac('sha256', secret).update(`ics-event:${eventId}`).digest('base64url').slice(0, 20);
+}
+
+export function checkEventIcsSig(secret: string, eventId: number, sig: string): boolean {
+  const want = Buffer.from(eventIcsSig(secret, eventId));
+  const got = Buffer.from(sig);
+  return want.length === got.length && timingSafeEqual(want, got);
+}

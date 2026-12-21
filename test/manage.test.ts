@@ -95,6 +95,7 @@ describe('Management actions', () => {
         member: { permissions: new PermissionsBitField(perms), roles: { cache: new Map() } },
         isButton: () => false,
         isModalSubmit: () => true,
+        isStringSelectMenu: () => false,
         fields: {
           getTextInputValue: (k: string) => fields[k] ?? '',
           getStringSelectValues: (k: string) => [fields[k]],
@@ -180,6 +181,22 @@ describe('Management actions', () => {
     expect(cap).toBe(8);
     expect(input.endAt - input.startAt).toBe(2 * 3_600_000);
     expect(ok.replies.at(-1)).toContain('Taco night');
+
+    expect(JSON.stringify(ok.replies)).toBeDefined();
+    // Then the "Does it repeat?" pick sets the repeat and explains skipping.
+    const made = store.upcoming().find((x) => x.title === 'Taco night')!;
+    const updates: any[] = [];
+    const pick = {
+      customId: mgmtId('create-repeat', made.id), user: { id: 'maker' },
+      member: { permissions: new PermissionsBitField([P.CreateEvents]), roles: { cache: new Map() } },
+      isButton: () => false, isModalSubmit: () => false, isStringSelectMenu: () => true,
+      values: ['biweekly'], deferred: false, replied: false,
+      update: async (m: any) => updates.push(m), reply: async (m: any) => updates.push(m),
+    } as never;
+    await m.handle(pick);
+    expect(rsvp.getEvent(made.id)!.repeat).toBe('biweekly');
+    expect(updates[0].content).toContain('every 2 weeks');
+    expect(updates[0].content).toContain('Skip a date');
 
     const past = fakeModal(mgmtId('create-submit', 0), 'maker', { ...fields, when: `7/11/${year - 3} 8pm` }, [P.CreateEvents]);
     await m.handle(past.i);
