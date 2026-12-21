@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, api, type EventSummary, type Me } from './api';
 import { Calendar } from './Calendar';
 import { EventPage } from './EventPage';
+import { ThemeToggle } from './theme';
 
 /** Tiny router: "/", "/events", "/events/:id", "/calendar". */
 function usePath(): [string, (to: string) => void] {
@@ -65,6 +66,7 @@ export function App() {
           {link('/events', me.isMod ? 'All events' : 'My events', !onCalendar)}
         </nav>
         <div className="who">
+          <ThemeToggle />
           {me.avatarUrl && <img src={me.avatarUrl} alt="" />}
           <span>{me.name}</span>
           {me.isMod && <span className="badge">MOD</span>}
