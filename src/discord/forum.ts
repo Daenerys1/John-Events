@@ -94,14 +94,16 @@ export class Forum {
     });
   }
 
-  /** Someone left: say so in the post (no ping) and take them out of it, so they stop getting its notifications. */
-  left(event: EventRow, userId: string, name: string) {
+  /**
+   * Someone left: take them out of the post, so they stop getting its notifications. No "left" message of our own:
+   * Discord already shows "Event Manager removed X from the thread", and that's enough (user, Dec 21).
+   */
+  left(event: EventRow, userId: string) {
     if (!event.forumThreadId) return;
     this.enqueue(event.id, async () => {
       const thread = await this.thread(event.forumThreadId!);
       if (!thread) return;
       if (thread.archived) await thread.setArchived(false).catch(() => undefined);
-      await thread.send({ content: `👋 **${escapeMarkdown(name)}** left the event.`, allowedMentions: { parse: [] } });
       await thread.members.remove(userId).catch((e) => log.warn(`Couldn't remove ${userId} from forum post ${thread.id}`, e));
     });
   }

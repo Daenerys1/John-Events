@@ -53,7 +53,8 @@ Tags: open, full, finished, cancelled. Going people are added to the thread; May
 The thread's first message (`forumStarter`) shows title, description, when, place, **Host**, "**N signed up** — no limit /
 X of N spots left / full", then **Going**, **Maybe**, **Waitlist** as mentions (edited with no pings, kept under 2000
 chars), with buttons Join, Leave, Edit (Edit = the #event-management form, host/mods only).
-Leaving (Leave button or un-Interested) posts "👋 **Name** left the event." in the thread and removes them from it.
+Leaving (Leave button or un-Interested) removes them from the thread; no message of our own (Discord's "removed X from
+the thread" line is enough, user Dec 21).
 Members can still make their own posts there.
 
 **#event-reminders** (read only): "{title} starts in an hour" and "{title} is starting now". Big title,
@@ -76,7 +77,7 @@ RSVP rows and re-read every 15 minutes and whenever they click (`refreshNames` /
 Server Members intent, so it isn't told about nickname changes). **Only server admins** (Discord Administrator
 permission) can rename someone (`name_overrides`, `EventActions.setName`): #event-management More… → ✏️ Rename someone,
 or "rename" in the website roster (`POST /api/events/:id/name`, admins see the real server name beside it). Hosts and
-mods can't (a rename got abused, Dec 21). Every rename is in the event's Log. Reminders ping the real accounts.
+mods can't (a rename got abused, Dec 21). Every rename, and every server-name change the bot notices, is in the event's Log. Reminders ping the real accounts.
 
 ## Waitlist and recurring
 

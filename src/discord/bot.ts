@@ -426,10 +426,7 @@ export class EventBot {
     const toAdd = res.promoted.map((p) => p.userId);
     if (res.outcome === 'going' && userId) toAdd.push(userId);
     this.forum.addGoing(fresh, toAdd);
-    if (res.outcome === 'left' && res.changed && userId) {
-      const user = await this.client.users.fetch(userId).catch(() => null);
-      this.forum.left(fresh, userId, user ? await this.displayName(user) : 'Someone');
-    }
+    if (res.outcome === 'left' && res.changed && userId) this.forum.left(fresh, userId);
     await this.notifyPromoted(fresh, res.promoted);
     await this.notifyHost(fresh, res, userId);
     if (res.changed) await this.afterChange(fresh);
