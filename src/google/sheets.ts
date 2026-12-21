@@ -6,6 +6,8 @@ export interface SheetsApi {
   create(title: string): Promise<{ id: string; url: string }>;
   /** Empties every row under the header (recurring events start each occurrence fresh). */
   clear(id: string): Promise<void>;
+  /** Rows under the header (Name, Category, Item, Qty). Optional so older fakes still work. */
+  rows?(id: string): Promise<string[][]>;
 }
 
 export const POTLUCK_COLUMNS = ['Name', 'Category', 'Item', 'Qty'];
@@ -61,11 +63,18 @@ export class GoogleSheets implements SheetsApi {
     await this.call(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${encodeURIComponent(`${TAB}!A2:Z`)}:clear`, {});
   }
 
-  private async call<T = unknown>(url: string, body: unknown): Promise<T> {
+  async rows(id: string): Promise<string[][]> {
+    const range = encodeURIComponent(`${TAB}!A2:D`);
+    const res = await this.call<{ values?: string[][] }>(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}`);
+    return res.values ?? [];
+  }
+
+  /** POST with a body, or GET without one. */
+  private async call<T = unknown>(url: string, body?: unknown): Promise<T> {
     const res = await fetch(url, {
-      method: 'POST',
+      method: body === undefined ? 'GET' : 'POST',
       headers: { authorization: `Bearer ${await this.accessToken()}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!res.ok) throw new Error(`Google ${res.status} on ${new URL(url).pathname}: ${await res.text()}`);
     return (await res.json()) as T;

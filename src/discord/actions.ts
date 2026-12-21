@@ -4,6 +4,7 @@ import type { EventRow, RsvpRow } from '../db/schema.js';
 import { isLive, type EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import type { SheetsApi } from '../google/sheets.js';
+import { potluckItems } from '../events/potluck.js';
 import { log } from '../util/log.js';
 import { boardDate, shortDate } from '../util/time.js';
 import { DEFAULT_LENGTH_HOURS } from '../util/parseWhen.js';
@@ -400,6 +401,28 @@ export class EventActions {
     ].join('\n');
     await this.postToEvent(e, head, ids);
     this.store.log(e.id, 'sent the potluck reminder', 'auto');
+  }
+
+  /**
+   * Re-reads every open potluck sheet and redraws the forum post's first message when what people are bringing changed.
+   * Google doesn't tell us about edits, so the bot calls this every couple of minutes.
+   */
+  async syncPotluckItems(now = Date.now()): Promise<void> {
+    if (!this.sheets?.rows) return;
+    for (const e of this.store.upcoming(now)) {
+      if (!e.potluckEnabled || !e.potluckSheetId) continue;
+      let rows: string[][];
+      try {
+        rows = await this.sheets.rows(e.potluckSheetId);
+      } catch (err) {
+        log.warn(`Couldn't read the potluck sheet for #${e.id}`, err);
+        continue;
+      }
+      const json = JSON.stringify(potluckItems(rows));
+      if (json === (e.potluckItems ?? '[]')) continue;
+      const row = this.store.setPotluckItems(e.id, json);
+      await this.bridge.afterChange(row);
+    }
   }
 
   /** A recurring event's next occurrence starts with an empty sheet (same link, so the pin still works). */

@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `potluck_items` text;

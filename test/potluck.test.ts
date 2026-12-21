@@ -3,7 +3,7 @@ import { openDb } from '../src/db/client.js';
 import { EventStore } from '../src/events/store.js';
 import { RsvpService } from '../src/rsvp/service.js';
 import { EventActions, UserError } from '../src/discord/actions.js';
-import { signupCard } from '../src/discord/render.js';
+import { forumStarter, signupCard } from '../src/discord/render.js';
 import type { Config } from '../src/config.js';
 
 const config = { timezone: 'America/Los_Angeles', remindersChannelId: 'rem', modRoleIds: [] } as unknown as Config;
@@ -27,7 +27,11 @@ function setup(opts: { sheets?: boolean; thread?: boolean } = {}) {
     dm: vi.fn(async () => true),
     displayName: vi.fn(async (id: string) => id),
   };
-  const sheets = { create: vi.fn(async () => ({ id: 'sheet1', url: 'https://docs.google.com/spreadsheets/d/sheet1' })), clear: vi.fn(async () => {}) };
+  const sheets = {
+    create: vi.fn(async () => ({ id: 'sheet1', url: 'https://docs.google.com/spreadsheets/d/sheet1' })),
+    clear: vi.fn(async () => {}),
+    rows: vi.fn(async (): Promise<string[][]> => []),
+  };
   const actions = new EventActions(config, store, rsvp, bridge, opts.sheets === false ? null : sheets);
   let e = store.create({
     discordEventId: 'd1', guildId: 'g', title: 'Friendsgiving', description: '', location: 'Ana’s',
@@ -101,5 +105,32 @@ describe('potluck sheet', () => {
     const row = await actions.setToggles(e, { potluckEnabled: true }, 'host', 'web');
     await actions.resetPotluck(row);
     expect(sheets.clear).toHaveBeenCalledWith('sheet1');
+  });
+
+  it('the thread post lists what people bring, by category, and only redraws when the sheet changed', async () => {
+    const { actions, bridge, sheets, store, rsvp, e } = setup();
+    await actions.setToggles(e, { potluckEnabled: true }, 'host', 'web');
+    const ctx = { rsvp, timezone: 'America/Los_Angeles', guildId: 'g' };
+    expect(forumStarter(ctx, rsvp.getEvent(e.id)!)).toContain('Nobody’s said what they’re bringing yet');
+
+    sheets.rows.mockResolvedValue([
+      ['A', 'Drinks', 'White Claws', '12'],
+      ['Zed', 'drinks', 'Lemonade', '1'],
+      ['Zed', 'Dessert', 'Pie', ''],
+      ['', '', '', ''],
+    ]);
+    bridge.afterChange.mockClear();
+    await actions.syncPotluckItems();
+    expect(bridge.afterChange).toHaveBeenCalledOnce();
+    const text = forumStarter(ctx, rsvp.getEvent(e.id)!);
+    expect(text).toContain('🍲 **Potluck**');
+    expect(text).toContain('🥤 **Drinks** 2');
+    expect(text).toContain('🥤 <@a> White Claws ×12'); // matches someone signed up → mention (never pinged)
+    expect(text).toContain('🥤 **Zed** Lemonade');
+    expect(text).toContain('🍰 **Dessert** 1');
+
+    await actions.syncPotluckItems();
+    expect(bridge.afterChange).toHaveBeenCalledOnce(); // nothing changed, no redraw
+    expect(text.length).toBeLessThanOrEqual(2000);
   });
 });
