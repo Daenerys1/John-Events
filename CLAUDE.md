@@ -13,7 +13,7 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 - **Never commit secrets.** Token and IDs come from env vars; `.env.example` lists them.
 - Test in a test server before the main server.
 - Bot permissions needed: View Channels, Send Messages, Read Message History, Create Public Threads / Send in Threads,
-  Manage Threads (forum tags, rename), Manage Channels on #event-forum (only to create the four tags; or make them by hand), Pin Messages, Create Polls, Create Events + Manage Events.
+  Manage Threads (forum tags, rename), Manage Channels on #event-forum (only to create the four tags; or make them by hand), Pin Messages, Create Polls, Add Reactions, Create Events + Manage Events.
 
 ## How it's triggered
 
@@ -94,6 +94,10 @@ Discord OAuth login scoped to the one server, a My events list (admins see every
   host) by DM/off; Cancel event button.
 - Roster: Going (sort by signup order or A–Z, host tagged HOST), Waitlist ("Nobody waiting."), Maybe, add/invite
   someone, Log (joins, leaves, edits, with "via").
+- **Ask Going to confirm** (`EventActions.askConfirm`, `POST /api/events/:id/confirm`, host/mods): posts "✋ Still coming
+  to X? React 👍 or ❤️" in the forum post (or #event-reminders), bot adds both reactions, then pings each Going person by
+  ID. Who reacted is read live from Discord (`confirmedIds`, 15s cache; `confirm_*` columns, cleared on rollover) and
+  shown as ✅ in the roster with "N of M confirmed". Asking again replaces the request. Nobody is removed automatically.
 - Message people: Message or Poll tab. Text up to 1,500 chars + up to 4 images (8 MB total). To: Going, optionally
   Maybe. How: forum thread with pings, or DM each person (no quota). Polls are Discord's native polls
   (answers up to 55 chars, up to 10 answers, open N hours default 24 max 768, multi-answer checkbox).

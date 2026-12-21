@@ -106,6 +106,31 @@ export class EventBot {
         if (!pinned && msg.pinned) await msg.unpin();
       },
       dm: (userId, payload) => this.dm(userId, payload),
+      react: async (channelId, messageId, emojis) => {
+        const ch = await this.client.channels.fetch(channelId);
+        if (!ch?.isTextBased()) throw new Error(`Can't react in ${channelId}`);
+        const msg = await ch.messages.fetch(messageId);
+        for (const e of emojis) await msg.react(e);
+      },
+      reactors: async (channelId, messageId, emojis) => {
+        const ch = await this.client.channels.fetch(channelId);
+        if (!ch?.isTextBased()) throw new Error(`Can't read ${channelId}`);
+        const msg = await ch.messages.fetch({ message: messageId, force: true });
+        const strip = (x: string | null) => (x ?? '').replace(/\uFE0F/g, '');
+        const wanted = new Set(emojis.map(strip));
+        const ids = new Set<string>();
+        for (const reaction of msg.reactions.cache.values()) {
+          if (!wanted.has(strip(reaction.emoji.name))) continue;
+          let after: string | undefined;
+          for (;;) {
+            const page = await reaction.users.fetch({ limit: 100, after });
+            for (const u of page.values()) if (!u.bot) ids.add(u.id);
+            if (page.size < 100) break;
+            after = page.lastKey();
+          }
+        }
+        return [...ids];
+      },
       createDiscordEvent: (input, hostId, cap) => this.createDiscordEvent(input, hostId, cap),
       endDiscordEvent: (e) => this.endDiscordEvent(e),
       roleNames: (ids) => this.roleNames(ids),

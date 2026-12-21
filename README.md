@@ -12,7 +12,7 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
    No privileged intents are needed.
 2. **Invite it.** OAuth2 → URL Generator → scopes `bot`; permissions: View Channels, Send Messages,
    Read Message History, Manage Events, Create Events, Send Messages in Threads, Create Public Threads, Manage Threads,
-   Pin Messages, Create Polls. Open the URL and pick your **test** server.
+   Pin Messages, Create Polls, Add Reactions. Open the URL and pick your **test** server.
 3. **Channels.** Make `#events` and `#new-events` (text) and `#event-forum` (a **Forum** channel).
    Make #events read only for @everyone (the bot still needs Send). In #event-forum the bot needs Create Posts,
    Send Messages in Posts, Manage Threads, Add Reactions, and Manage Channels so it can create the

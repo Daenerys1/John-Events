@@ -54,6 +54,8 @@ export interface Person {
   /** Their own server name (differs from name when an admin renamed them). */
   serverName: string;
   isHost: boolean;
+  /** Reacted to the latest "still coming?" request; null if none was sent (or Discord couldn't be read). */
+  confirmed: boolean | null;
   at: number;
   source: string;
 }
@@ -90,6 +92,7 @@ export interface Detail {
     mapUrl: string | null;
   };
   roster: { going: Person[]; maybe: Person[]; waitlist: Person[] };
+  confirm: { askedAt: number; readable: boolean; count: number; of: number } | null;
   roles: { id: number; name: string; cap: number | null; countsTowardGoing: boolean; people: string[] }[];
   log: { at: number; who: string; action: string; via: string }[];
   me: { id: string; isMod: boolean; isAdmin: boolean; isHost: boolean };
@@ -154,4 +157,5 @@ export const api = {
     call<Detail>('PATCH', `/api/events/${id}/roles/${roleId}`, body),
   deleteRole: (id: number, roleId: number) => call<Detail>('DELETE', `/api/events/${id}/roles/${roleId}`),
   setName: (eventId: number, userId: string, name: string | null) => call<Detail>('POST', `/api/events/${eventId}/name`, { userId, name }),
+  askConfirm: (id: number) => call<{ report: SendReport; detail: Detail }>('POST', `/api/events/${id}/confirm`),
 };

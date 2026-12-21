@@ -164,6 +164,10 @@ export class EventStore {
     return this.db.update(events).set(change).where(eq(events.id, id)).returning().get();
   }
 
+  setConfirm(id: number, change: Pick<EventRow, 'confirmChannelId' | 'confirmMessageId' | 'confirmAskedAt'>): EventRow {
+    return this.db.update(events).set(change).where(eq(events.id, id)).returning().get();
+  }
+
   setLive(id: number, change: Partial<Pick<EventRow, 'liveAnnounced' | 'liveMessageId'>>): EventRow {
     return this.db.update(events).set(change).where(eq(events.id, id)).returning().get();
   }
@@ -189,7 +193,7 @@ export class EventStore {
   rollTo(id: number, startAt: number, endAt: number | null): EventRow {
     return this.db
       .update(events)
-      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false, potluckReminderSent: false, liveAnnounced: false })
+      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false, potluckReminderSent: false, liveAnnounced: false, confirmChannelId: null, confirmMessageId: null, confirmAskedAt: null })
       .where(eq(events.id, id))
       .returning()
       .get();

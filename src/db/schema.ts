@@ -50,6 +50,10 @@ export const events = sqliteTable(
     /** "Happening now" notice in #events: posted for this occurrence, and its message (deleted when it ends). */
     liveAnnounced: integer('live_announced', { mode: 'boolean' }).notNull().default(false),
     liveMessageId: text('live_message_id'),
+    /** "Still coming? React 👍 or ❤️" message for the current occurrence (reactions on it = confirmed). */
+    confirmChannelId: text('confirm_channel_id'),
+    confirmMessageId: text('confirm_message_id'),
+    confirmAskedAt: integer('confirm_asked_at'),
     quietImport: integer('quiet_import', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull().default(sql`(unixepoch() * 1000)`),
   },

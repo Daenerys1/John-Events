@@ -68,6 +68,8 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
       perms: [
         [P.ViewChannel, 'View Channel'],
         [P.SendMessages, 'Send Messages'],
+        [P.AddReactions, 'Add Reactions'],
+        [P.ReadMessageHistory, 'Read Message History'],
       ],
     },
     {
