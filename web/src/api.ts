@@ -69,6 +69,7 @@ export interface Detail {
     cap: number | null;
     repeat: string | null;
     discordRepeats: boolean;
+    allowedRoles: { id: string; name: string; color: string | null }[];
     dates: { date: string; startAt: number; label: string; skipped: boolean }[];
     signupsOpen: boolean;
     status: string;
@@ -132,6 +133,8 @@ export const api = {
   settings: (id: number, body: Partial<{ signupsOpen: boolean; notifyHost: boolean; rolesEnabled: boolean; potluckEnabled: boolean }>) =>
     call<Detail>('POST', `/api/events/${id}/settings`, body),
   skip: (id: number, date: string, skip: boolean) => call<Detail>('POST', `/api/events/${id}/skip`, { date, skip }),
+  roles: () => call<{ id: string; name: string; color: string | null }[]>('GET', '/api/roles'),
+  gate: (id: number, roleIds: string[]) => call<Detail>('POST', `/api/events/${id}/gate`, { roleIds }),
   feeds: () => call<{ mine: string; all: string }>('GET', '/api/feeds'),
   cancel: (id: number, message: string) => call<Detail & { report: SendReport | null }>('POST', `/api/events/${id}/cancel`, { message }),
   addPerson: (id: number, userId: string) => call<Detail & { outcome: string }>('POST', `/api/events/${id}/people`, { userId }),

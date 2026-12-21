@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `allowed_roles` text DEFAULT '' NOT NULL;

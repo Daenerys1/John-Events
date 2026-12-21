@@ -44,6 +44,7 @@ async function setup() {
     search: async (q: string) => Object.values(people).filter((p) => p.name.toLowerCase().includes(q.toLowerCase())),
     name: async (id: string) => people[id]?.name ?? 'someone',
     discordRecurs: async () => false,
+    roles: async () => [{ id: '111111111111111111', name: 'Hikers', color: null }],
   };
   const app = await buildServer({ config, store, rsvp, actions, directory, oauth: { exchange: async (code) => code } });
   const e = store.create({
@@ -284,6 +285,16 @@ describe('calendar feeds and skipping', () => {
     expect(good.body.match(/BEGIN:VEVENT/g)).toHaveLength(1);
     expect((await ctx.app.inject({ url: `/ics/${ctx.e.id}/${eventIcsSig(secret, ctx.e.id + 1)}.ics` })).statusCode).toBe(404);
     expect((await ctx.app.inject({ url: `/ics/999/${eventIcsSig(secret, 999)}.ics` })).statusCode).toBe(404);
+  });
+
+  it('role gate from the website: host only, known roles only', async () => {
+    const res = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/gate`, headers: as(HOST), payload: { roleIds: ['111111111111111111'] } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().event.allowedRoles).toEqual([{ id: '111111111111111111', name: 'Hikers', color: null }]);
+    const bad = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/gate`, headers: as(HOST), payload: { roleIds: ['999999999999999999'] } });
+    expect(bad.statusCode).toBe(400);
+    const rando = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/gate`, headers: as(RANDO), payload: { roleIds: [] } });
+    expect(rando.statusCode).toBe(403);
   });
 
   it('skip and bring back a date from the settings page', async () => {

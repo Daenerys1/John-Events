@@ -241,6 +241,60 @@ function Dates({ d, run }: { d: Detail; run: Run }) {
   );
 }
 
+// ------------------------------------------------------------------ role gate
+
+type ServerRole = { id: string; name: string; color: string | null };
+
+/** Who can sign up: everyone, or only people with one of the picked roles (host and mods always can). */
+function Gate({ d, run }: { d: Detail; run: Run }) {
+  const e = d.event;
+  const [roles, setRoles] = useState<ServerRole[] | null>(null);
+  useEffect(() => {
+    api.roles().then(setRoles).catch(() => setRoles([]));
+  }, []);
+  const picked = e.allowedRoles.map((r) => r.id);
+  const save = (ids: string[]) => run(() => api.gate(e.id, ids), () => (ids.length ? 'Saved who can sign up.' : 'Anyone can sign up now.'));
+  const left = (roles ?? []).filter((r) => !picked.includes(r.id));
+  return (
+    <div className="toggle-row gate">
+      <div>
+        <div>Who can sign up</div>
+        <div className="muted small">
+          {picked.length
+            ? 'Only people with one of these roles. The host and mods always can, and anyone already signed up stays.'
+            : 'Everyone in the server. Pick roles to limit it.'}
+        </div>
+        <div className="chips">
+          {e.allowedRoles.map((r) => (
+            <span key={r.id} className="role-chip" style={r.color ? { borderColor: r.color, color: r.color } : undefined}>
+              @{r.name}
+              <button className="link" aria-label={`Remove ${r.name}`} onClick={() => save(picked.filter((id) => id !== r.id))}>
+                ✕
+              </button>
+            </span>
+          ))}
+          {!picked.length && <span className="role-chip everyone">Everyone</span>}
+        </div>
+        {left.length > 0 && picked.length < 10 && (
+          <select value="" onChange={(x) => x.target.value && save([...picked, x.target.value])}>
+            <option value="">+ Only people with role…</option>
+            {left.map((r) => (
+              <option key={r.id} value={r.id}>
+                @{r.name}
+              </option>
+            ))}
+          </select>
+        )}
+        {picked.length > 0 && (
+          <button className="link small" onClick={() => save([])}>
+            Let everyone sign up
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ settings
 
 function Settings({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
@@ -285,6 +339,7 @@ function Settings({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
           </a>
         </p>
       )}
+      <Gate d={d} run={run} />
       {live && (
         <button className="danger wide" onClick={() => setCancelling(true)}>
           Cancel event

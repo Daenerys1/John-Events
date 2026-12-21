@@ -14,6 +14,7 @@ import {
   TextInputBuilder,
   TextInputStyle,
   UserSelectMenuBuilder,
+  RoleSelectMenuBuilder,
   escapeMarkdown,
   type ButtonInteraction,
   type Client,
@@ -25,6 +26,7 @@ import {
 import type { Config } from '../config.js';
 import type { EventRow, RsvpRow } from '../db/schema.js';
 import { parseCap } from '../events/cap.js';
+import { MAX_ALLOWED_ROLES, allowedRoles, orList } from '../events/gate.js';
 import { isLive, type EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
@@ -51,6 +53,8 @@ export type MgmtAction =
   | 'skip'
   | 'skip-submit'
   | 'create-repeat'
+  | 'gate'
+  | 'gate-submit'
   | 'edit-submit'
   | 'repeat-submit'
   | 'cancel-submit'
@@ -339,6 +343,7 @@ export class Management {
             new ActionRowBuilder<ButtonBuilder>().addComponents(
               new ButtonBuilder().setCustomId(mgmtId('announce', e.id)).setLabel('Announce').setEmoji('📣').setStyle(ButtonStyle.Primary),
               new ButtonBuilder().setCustomId(mgmtId('people', e.id)).setLabel('Add / remove people').setStyle(ButtonStyle.Secondary),
+              new ButtonBuilder().setCustomId(mgmtId('gate', e.id)).setLabel('Who can sign up').setEmoji('🔒').setStyle(ButtonStyle.Secondary),
               ...(e.repeat
                 ? [new ButtonBuilder().setCustomId(mgmtId('skip', e.id)).setLabel('Skip a date').setEmoji('📅').setStyle(ButtonStyle.Secondary)]
                 : []),
@@ -355,6 +360,8 @@ export class Management {
         return i.showModal(this.peopleModal(e));
       case 'names':
         return i.showModal(this.namesModal(e));
+      case 'gate':
+        return i.showModal(this.gateModal(e));
       case 'skip':
         if (!e.repeat) return this.say(i, `${b(e.title)} doesn't repeat, so there's no date to skip. Use Cancel instead.`);
         return i.showModal(this.skipModal(e));
@@ -426,6 +433,21 @@ export class Management {
           .setStringSelectMenuComponent(
             new StringSelectMenuBuilder().setCustomId('dates').setMinValues(1).setMaxValues(options.length).addOptions(options),
           ),
+      );
+  }
+
+  private gateModal(e: EventRow) {
+    const select = new RoleSelectMenuBuilder().setCustomId('roles').setMinValues(0).setMaxValues(MAX_ALLOWED_ROLES).setRequired(false);
+    const current = allowedRoles(e);
+    if (current.length) select.addDefaultRoles(current);
+    return new ModalBuilder()
+      .setCustomId(mgmtId('gate-submit', e.id))
+      .setTitle('Who can sign up')
+      .addLabelComponents(
+        new LabelBuilder()
+          .setLabel('Only people with one of these roles')
+          .setDescription('Leave empty so everyone can. The host and mods always can. People already signed up stay.')
+          .setRoleSelectMenuComponent(select),
       );
   }
 
@@ -524,6 +546,19 @@ export class Management {
         }
         const next = this.rsvp.getEvent(e.id) ?? row;
         return i.editReply(`Done. The next ${b(next.title)} is **${boardDate(next.startAt, this.ctx.timezone)}**.`);
+      }
+      case 'gate-submit': {
+        const roles = i.fields.getSelectedRoles('roles') ?? null;
+        const ids = [...(roles?.keys() ?? [])].filter((id) => id !== i.guildId); // @everyone = no gate
+        const row = await this.actions.setAllowedRoles(e, ids, i.user.id, 'discord');
+        const list = allowedRoles(row);
+        return i.reply({
+          content: list.length
+            ? `🔒 Only people with ${orList(list.map((r) => `<@&${r}>`))} can sign up for ${b(row.title)} now (plus the host and mods). Anyone already signed up stays.`
+            : `🔓 Anyone can sign up for ${b(row.title)} now.`,
+          flags: MessageFlags.Ephemeral,
+          allowedMentions: { parse: [] },
+        });
       }
       case 'names-submit': {
         const user = i.fields.getSelectedUsers('user', true).first()!;

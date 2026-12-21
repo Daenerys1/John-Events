@@ -38,6 +38,8 @@ export const events = sqliteTable(
     notifyHost: integer('notify_host', { mode: 'boolean' }).notNull().default(false),
     rolesEnabled: integer('roles_enabled', { mode: 'boolean' }).notNull().default(false),
     potluckEnabled: integer('potluck_enabled', { mode: 'boolean' }).notNull().default(false),
+    /** Role gate: comma-separated Discord role IDs; a person needs one of them to sign up. Empty = everyone. */
+    allowedRoles: text('allowed_roles').notNull().default(''),
     /** Potluck Google Sheet (kept when the toggle goes off, reused when it comes back on). */
     potluckSheetId: text('potluck_sheet_id'),
     potluckSheetUrl: text('potluck_sheet_url'),

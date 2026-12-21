@@ -6,6 +6,7 @@ import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import type { SheetsApi } from '../google/sheets.js';
 import { log } from '../util/log.js';
 import { boardDate, shortDate } from '../util/time.js';
+import { MAX_ALLOWED_ROLES, allowedRoles, encodeAllowedRoles, orList } from '../events/gate.js';
 import { localDate, nextKeptOccurrence, upcomingDates, type Repeat } from '../events/recurrence.js';
 import { MENTIONS_PER_MESSAGE, withMentions } from './render.js';
 
@@ -44,6 +45,8 @@ export interface Bridge {
   /** DM someone. Resolves false if their DMs are closed. */
   dm(userId: string, payload: MessageCreateOptions): Promise<boolean>;
   displayName(userId: string): Promise<string>;
+  /** Names of server roles, in the same order; unknown ones as "deleted role". Optional (tests). */
+  roleNames?(roleIds: string[]): Promise<string[]>;
 }
 
 export interface NewDiscordEvent {
@@ -283,6 +286,19 @@ export class EventActions {
       this.store.setSkip(e.id, date, false);
       this.store.log(e.id, `brought back ${boardDate(d.startAt, tz)}`, via, actorId);
     }
+    await this.bridge.afterChange(row);
+    return row;
+  }
+
+  /** Role gate: who can sign up. Empty = everyone. People already signed up are kept. */
+  async setAllowedRoles(e: EventRow, roleIds: string[], actorId: string, via: Via): Promise<EventRow> {
+    if (roleIds.length > MAX_ALLOWED_ROLES) throw new UserError(`Pick at most ${MAX_ALLOWED_ROLES} roles.`);
+    const next = encodeAllowedRoles(roleIds);
+    if (next === e.allowedRoles) return e;
+    const describe = async (ids: string[]) =>
+      ids.length ? orList((await this.bridge.roleNames?.(ids)) ?? ids) : 'everyone';
+    const row = this.store.setAllowedRoles(e.id, next);
+    this.store.log(e.id, `changed who can sign up: ${await describe(allowedRoles(e))} → ${await describe(allowedRoles(row))}`, via, actorId);
     await this.bridge.afterChange(row);
     return row;
   }

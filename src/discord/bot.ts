@@ -36,6 +36,7 @@ import { repeatFromDiscord } from '../events/recurrence.js';
 import { boardPages, calendarRow, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
 import { CALENDAR_HINT, buttonReply, interestedDm, promotedDm } from './text.js';
 import { eventIcsSig } from '../web/session.js';
+import { allowedRoles, orList, passesGate } from '../events/gate.js';
 
 type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
 
@@ -104,6 +105,7 @@ export class EventBot {
       dm: (userId, payload) => this.dm(userId, payload),
       createDiscordEvent: (input, hostId, cap) => this.createDiscordEvent(input, hostId, cap),
       endDiscordEvent: (e) => this.endDiscordEvent(e),
+      roleNames: (ids) => this.roleNames(ids),
       displayName: async (userId) => {
         const user = await this.client.users.fetch(userId);
         return this.displayName(user);
@@ -138,6 +140,14 @@ export class EventBot {
       }
     },
     discordRecurs: (e) => this.discordRecurs(e),
+    roles: async () => {
+      const g = await this.guild();
+      const all = await g.roles.fetch();
+      return [...all.values()]
+        .filter((r) => r.id !== g.id && !r.managed)
+        .sort((a, b) => b.position - a.position)
+        .map((r) => ({ id: r.id, name: r.name, color: r.hexColor === '#000000' ? null : r.hexColor }));
+    },
   };
 
   private toMember(m: GuildMember): Member {
@@ -275,6 +285,10 @@ export class EventBot {
     if (!this.ours(e.guildId) || user.bot) return;
     const event = this.rsvp.getEventByDiscordId(e.id);
     if (!event) return;
+    if (!(await this.passesGate(event, user.id))) {
+      await this.dm(user.id, await this.gateMessage(event, 'dm'));
+      return;
+    }
     const displayName = await this.displayName(user);
     const res = this.rsvp.join(event, { userId: user.id, displayName, source: 'interested' });
     const dm = interestedDm(res.outcome, event.title);
@@ -313,6 +327,10 @@ export class EventBot {
       return;
     }
 
+    if ((parsed.action === 'join' || parsed.action === 'maybe') && !(await this.passesGate(event, i.user.id, i.inCachedGuild() ? i.member : null))) {
+      await i.reply({ content: await this.gateMessage(event, 'button'), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+      return;
+    }
     const displayName = i.inCachedGuild() ? i.member.displayName : (i.user.globalName ?? i.user.username);
     const actor = { userId: i.user.id, displayName, source: 'button' as const };
     const res =
@@ -339,6 +357,11 @@ export class EventBot {
     const role = this.rsvp.roles.get(roleId);
     if (!event || !role || role.eventId !== event.id || !event.rolesEnabled) {
       await i.reply({ content: 'That role isn’t available anymore.', flags: MessageFlags.Ephemeral });
+      return;
+    }
+    const taking = !this.rsvp.roles.list(event.id).find((r) => r.id === roleId)?.userIds.includes(i.user.id);
+    if (taking && !(await this.passesGate(event, i.user.id, i.inCachedGuild() ? i.member : null))) {
+      await i.reply({ content: await this.gateMessage(event, 'button'), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
       return;
     }
     const result = this.rsvp.roles.toggle(roleId, i.user.id);
@@ -540,6 +563,35 @@ export class EventBot {
     await d.setStatus(GuildScheduledEventStatus.Completed);
   }
 
+  // ---------------------------------------------------------------- role gate
+
+  /** Can this person sign up? (Role gate: one of the event's allowed roles; host and mods always can.) */
+  private async passesGate(event: EventRow, userId: string, member?: GuildMember | null): Promise<boolean> {
+    if (!allowedRoles(event).length) return true;
+    const m = member ?? (await (await this.guild()).members.fetch(userId).catch(() => null));
+    if (!m) return false;
+    return passesGate(event, userId, m.roles.cache.keys(), isMod(m, this.config.modRoleIds));
+  }
+
+  private async roleNames(ids: string[]): Promise<string[]> {
+    const g = await this.guild();
+    if (ids.some((id) => !g.roles.cache.has(id))) await g.roles.fetch().catch(() => undefined);
+    return ids.map((id) => g.roles.cache.get(id)?.name ?? 'deleted role');
+  }
+
+  /** Why someone can't sign up. Buttons can show role mentions; DMs can't, so they get names. */
+  private async gateMessage(event: EventRow, where: 'button' | 'dm'): Promise<string> {
+    const ids = allowedRoles(event);
+    const roles =
+      where === 'button'
+        ? ids.map((id) => `<@&${id}>`)
+        : (await this.roleNames(ids)).map((n) => `**${escapeMarkdown(n)}**`);
+    const who = ids.length === 1 ? `the ${roles[0]} role` : `one of these roles: ${orList(roles)}`;
+    return where === 'button'
+      ? `🔒 Signups for **${escapeMarkdown(event.title)}** are only for people with ${who}. If you think you should have it, ask a mod.`
+      : `🔒 **${escapeMarkdown(event.title)}** is only for people with ${who}, so marking Interested didn't sign you up. If you think you should have it, ask a mod.`;
+  }
+
   private async guild(): Promise<Guild> {
     return this.client.guilds.fetch(this.config.guildId);
   }
@@ -626,6 +678,8 @@ export class EventBot {
     for (const [id, user] of subscribers) {
       if (onList.has(id) || this.rsvp.hasOptedOut(event.id, id)) continue;
       const fresh = this.rsvp.getEvent(event.id) ?? event;
+      // Gated out: skip quietly (they got a DM when they marked Interested).
+      if (!(await this.passesGate(fresh, id))) continue;
       const res = this.rsvp.join(fresh, {
         userId: id,
         displayName: await this.displayName(user),

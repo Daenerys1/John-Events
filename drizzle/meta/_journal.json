@@ -50,6 +50,13 @@
       "when": 1797810693874,
       "tag": "0006_event_skips",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797812883846,
+      "tag": "0007_role_gate",
+      "breakpoints": true
     }
   ]
 }
