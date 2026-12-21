@@ -6,6 +6,7 @@ import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import type { SheetsApi } from '../google/sheets.js';
 import { log } from '../util/log.js';
 import { boardDate, shortDate } from '../util/time.js';
+import { DEFAULT_LENGTH_HOURS } from '../util/parseWhen.js';
 import { MAX_ALLOWED_ROLES, allowedRoles, encodeAllowedRoles, orList } from '../events/gate.js';
 import { localDate, nextKeptOccurrence, upcomingDates, type Repeat } from '../events/recurrence.js';
 import { MENTIONS_PER_MESSAGE, withMentions } from './render.js';
@@ -58,13 +59,15 @@ export interface NewDiscordEvent {
 }
 
 /** New events made from the panel last this long unless changed on Discord. */
-export const NEW_EVENT_HOURS = 2;
+export const NEW_EVENT_HOURS = DEFAULT_LENGTH_HOURS;
 
 export interface EditInput {
   title: string;
   description: string;
   location: string;
   startAt: number;
+  /** New end. Undefined = keep the current length. */
+  endAt?: number | null;
   cap: number | null;
 }
 
@@ -125,7 +128,10 @@ export class EventActions {
     if (input.cap != null && (!Number.isInteger(input.cap) || input.cap < 1)) {
       throw new UserError('RSVP limit has to be a number, like 10. Leave it empty for no limit.');
     }
-    const endAt = e.endAt != null ? startAt + (e.endAt - e.startAt) : null;
+    // Given an end: use it (same-minute = unchanged). Otherwise keep the event's length.
+    let endAt = e.endAt != null ? startAt + (e.endAt - e.startAt) : null;
+    if (input.endAt != null) endAt = e.endAt != null && Math.abs(input.endAt - e.endAt) < 60_000 && startAt === e.startAt ? e.endAt : input.endAt;
+    if (endAt != null && endAt <= startAt) throw new UserError('The end has to be after the start.');
     const next = {
       title,
       description: input.description.trim().slice(0, 1000),
@@ -141,7 +147,8 @@ export class EventActions {
       next.title !== e.title ||
       next.description !== (e.description ?? '') ||
       next.location !== (e.location ?? '') ||
-      next.startAt !== e.startAt;
+      next.startAt !== e.startAt ||
+      next.endAt !== e.endAt;
     if (discordChanged) {
       try {
         await this.bridge.editDiscordEvent(e, {
@@ -175,6 +182,7 @@ export class EventActions {
     if (!title) throw new UserError('The title can’t be empty.');
     if (title.length > 100) throw new UserError('The title can be at most 100 characters.');
     if (input.startAt < Date.now()) throw new UserError('That time is in the past.');
+    if (input.endAt != null && input.endAt <= input.startAt) throw new UserError('The end has to be after the start.');
     if (input.cap != null && (!Number.isInteger(input.cap) || input.cap < 1)) {
       throw new UserError('RSVP limit has to be a number, like 10. Leave it empty for no limit.');
     }
@@ -185,7 +193,7 @@ export class EventActions {
           description: input.description.trim().slice(0, 1000),
           location: input.location.trim().slice(0, 100),
           startAt: input.startAt,
-          endAt: input.startAt + NEW_EVENT_HOURS * 3_600_000,
+          endAt: input.endAt ?? input.startAt + NEW_EVENT_HOURS * 3_600_000,
         },
         hostId,
         input.cap,
@@ -532,6 +540,7 @@ function describeEdit(before: EventRow, after: EventRow): string {
   const changed: string[] = [];
   if (before.title !== after.title) changed.push('title');
   if (before.startAt !== after.startAt) changed.push('time');
+  else if (before.endAt !== after.endAt) changed.push('end time');
   if (before.location !== after.location) changed.push('place');
   if (before.cap !== after.cap) changed.push(`RSVP limit: ${before.cap ?? 'no limit'} → ${after.cap ?? 'no limit'}`);
   if (before.description !== after.description) changed.push('about');

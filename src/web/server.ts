@@ -16,6 +16,7 @@ import { log } from '../util/log.js';
 import { SESSION_COOKIE, SESSION_DAYS, checkEventIcsSig, checkFeedToken, feedToken, makeSession, randomState, readSession } from './session.js';
 import { buildIcs, type FeedItem } from '../events/ics.js';
 import { localDate } from '../events/recurrence.js';
+import { DEFAULT_LENGTH_HOURS } from '../util/parseWhen.js';
 import { allowedRoles } from '../events/gate.js';
 
 export interface Member {
@@ -245,8 +246,13 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         location: e.location,
         startAt: e.startAt,
         endAt: e.endAt,
-        when: start.toFormat('ccc, LLL d, yyyy, hh:mm a ZZZZ'),
+        when: e.endAt
+          ? `${start.toFormat('ccc, LLL d, yyyy, h:mm a')} – ${DateTime.fromMillis(e.endAt, { zone: tz }).toFormat(
+              DateTime.fromMillis(e.endAt, { zone: tz }).hasSame(start, 'day') ? 'h:mm a ZZZZ' : 'ccc, LLL d, h:mm a ZZZZ',
+            )}`
+          : start.toFormat('ccc, LLL d, yyyy, h:mm a ZZZZ'),
         whenInput: start.toFormat("yyyy-MM-dd'T'HH:mm"),
+        endsInput: DateTime.fromMillis(e.endAt ?? e.startAt + DEFAULT_LENGTH_HOURS * 3_600_000, { zone: tz }).toFormat("yyyy-MM-dd'T'HH:mm"),
         timezone: tz,
         cap: e.cap,
         effectiveCap: rsvp.capOf(e),
@@ -451,7 +457,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     async (
       req: FastifyRequest<{
         Params: { id: string };
-        Body: { title: string; description: string; location: string; when: string; cap: number | null; repeat?: string | null };
+        Body: { title: string; description: string; location: string; when: string; ends?: string | null; cap: number | null; repeat?: string | null };
       }>,
       reply,
     ) => {
@@ -460,6 +466,12 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       const b = req.body ?? ({} as never);
       const start = DateTime.fromISO(String(b.when ?? ''), { zone: tz });
       if (!start.isValid) throw new UserError('Pick a date and time.');
+      let endAt: number | undefined;
+      if (b.ends) {
+        const end = DateTime.fromISO(String(b.ends), { zone: tz });
+        if (!end.isValid) throw new UserError('Pick when it ends.');
+        endAt = end.toMillis();
+      }
       const cap = b.cap == null || (b.cap as unknown) === '' ? null : Number(b.cap);
       const { row } = await actions.edit(
         ok.e,
@@ -468,6 +480,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
           description: String(b.description ?? ''),
           location: String(b.location ?? ''),
           startAt: start.toMillis(),
+          endAt,
           cap,
         },
         ok.me.id,

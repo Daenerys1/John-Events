@@ -66,7 +66,9 @@ Members can still make their own posts there.
 **Create an event** + **🌐 Advanced Settings** buttons at the top of page 1 and the bottom of the last page,
 **Settings →** link to the website per event, buttons Edit, Repeat (shows 🔁 Repeats weekly once set),
 Close signups, End (while live) or More…, Cancel (red). Create an event = pop-up form that makes a real Discord event
-(2h long, hosted by the clicker; needs Create Events or mod). Advanced Settings is a normal button that privately
+(hosted by the clicker; needs Create Events or mod). End times: the When box takes an optional end (`7/11 8pm-11pm`,
+`8-11pm`, `10pm-2am`, `8pm for 90m`; `parseWhenRange` in `src/util/parseWhen.ts`); no end = 3 hours
+(`DEFAULT_LENGTH_HOURS`) for new events, and Edit keeps the current length. The website has an Ends field. Advanced Settings is a normal button that privately
 replies with the website link for hosts (of any open event) and mods, and a polite no for everyone else.
 
 **Names**: lists show each person's server name (nickname, else Discord display name, else username), saved on their
@@ -135,7 +137,7 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
    Settings → link when `WEBSITE_URL` is set, buttons Edit / Repeat (🔁 Repeats weekly) / Close·Open signups / Cancel / More….
    - Who: the event's host, or a mod (Administrator, Manage Server, Manage Events, or a role in `MOD_ROLE_IDS`).
      Checked on every click; channel visibility itself is a server setting.
-   - Edit = pop-up form (Title, When as casual "7/11 8pm" via `src/util/parseWhen.ts`, Where, RSVP limit, About); pushes
+   - Edit = pop-up form (Title, When as casual "7/11 8pm-11pm" via `src/util/parseWhen.ts`, Where, RSVP limit, About); pushes
      the change to the Discord event and re-arms reminders if the time moved.
    - Repeat sets our `repeat` (refused if the Discord event has its own repeat rule). Cancel takes an optional message,
      cancels the Discord event, and posts in the forum post tagging everyone signed up.
