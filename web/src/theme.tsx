@@ -24,14 +24,12 @@ export function ThemeToggle() {
   return (
     <button
       className="theme-toggle"
-      title={`Switch to ${next} mode`}
-      aria-label={`Switch to ${next} mode`}
       onClick={() => {
         apply(next);
         setTheme(next);
       }}
     >
-      {theme === 'dark' ? '☀️' : '🌙'}
+      {theme === 'dark' ? '☀️ Switch to light' : '🌙 Switch to dark'}
     </button>
   );
 }
