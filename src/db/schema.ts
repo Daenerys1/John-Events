@@ -91,6 +91,12 @@ export const optOuts = sqliteTable(
   (t) => [primaryKey({ columns: [t.eventId, t.userId] })],
 );
 
+/** Names set by a server admin, shown in every list instead of the person's server name. */
+export const nameOverrides = sqliteTable('name_overrides', {
+  userId: text('user_id').primaryKey(),
+  displayName: text('display_name').notNull(),
+});
+
 /** Messages the bot owns for the #events board, in page order. */
 export const boardMessages = sqliteTable(
   'board_messages',

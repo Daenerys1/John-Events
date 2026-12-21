@@ -28,7 +28,7 @@ import { PagedChannel } from './board.js';
 import { Forum } from './forum.js';
 import { startupChecks } from './checks.js';
 import { Timers } from './timers.js';
-import { Management, isMod, managementPages } from './manage.js';
+import { Management, isAdmin, isMod, managementPages } from './manage.js';
 import type { Directory, Member } from '../web/server.js';
 import { GoogleSheets } from '../google/sheets.js';
 import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit, type NewDiscordEvent } from './actions.js';
@@ -159,6 +159,7 @@ export class EventBot {
       name: m.displayName,
       avatarUrl: m.displayAvatarURL({ size: 64 }),
       isMod: isMod(m, this.config.modRoleIds),
+      isAdmin: isAdmin(m),
     };
   }
 

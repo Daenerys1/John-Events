@@ -59,7 +59,8 @@ export type MgmtAction =
   | 'cancel-submit'
   | 'announce-submit'
   | 'people-submit'
-;
+  | 'names'
+  | 'names-submit';
 
 export const mgmtId = (action: MgmtAction, eventId: number) => `mgmt:${action}:${eventId}`;
 export function parseMgmtId(id: string): { action: MgmtAction; eventId: number } | null {
@@ -165,6 +166,11 @@ export function isMod(member: GuildMember, modRoleIds: string[]): boolean {
   );
 }
 
+/** Server admins only (the Administrator permission, which the server owner always has). Only they can rename people. */
+export function isAdmin(member: GuildMember): boolean {
+  return member.permissions.has(P.Administrator);
+}
+
 // ------------------------------------------------------------------ handler
 
 type Interaction = ButtonInteraction<'cached'> | ModalSubmitInteraction<'cached'> | StringSelectMenuInteraction<'cached'>;
@@ -189,6 +195,9 @@ export class Management {
     const mod = isMod(i.member, this.config.modRoleIds);
     const allowed = mod || i.user.id === event.hostId;
     if (!allowed) return this.say(i, 'Only the host or a mod can manage this event.');
+    if ((parsed.action === 'names' || parsed.action === 'names-submit') && !isAdmin(i.member)) {
+      return this.say(i, 'Only server admins can rename people.');
+    }
 
     try {
       if (i.isStringSelectMenu() && parsed.action === 'create-repeat') return await this.onCreateRepeat(i, event);
@@ -344,6 +353,9 @@ export class Management {
               ...(e.repeat
                 ? [new ButtonBuilder().setCustomId(mgmtId('skip', e.id)).setLabel('Skip a date').setEmoji('📅').setStyle(ButtonStyle.Secondary)]
                 : []),
+              ...(isAdmin(i.member)
+                ? [new ButtonBuilder().setCustomId(mgmtId('names', e.id)).setLabel('Rename someone').setEmoji('✏️').setStyle(ButtonStyle.Secondary)]
+                : []),
             ),
           ],
           flags: MessageFlags.Ephemeral,
@@ -354,6 +366,8 @@ export class Management {
         return i.showModal(this.peopleModal(e));
       case 'gate':
         return i.showModal(this.gateModal(e));
+      case 'names':
+        return i.showModal(this.namesModal(e));
       case 'skip':
         if (!e.repeat) return this.say(i, `${b(e.title)} doesn't repeat, so there's no date to skip. Use Cancel instead.`);
         return i.showModal(this.skipModal(e));
@@ -478,6 +492,23 @@ export class Management {
       );
   }
 
+  private namesModal(e: EventRow) {
+    return new ModalBuilder()
+      .setCustomId(mgmtId('names-submit', e.id))
+      .setTitle('Rename someone (admins only)')
+      .addLabelComponents(
+        new LabelBuilder()
+          .setLabel('Person')
+          .setUserSelectMenuComponent(new UserSelectMenuBuilder().setCustomId('user').setMinValues(1).setMaxValues(1)),
+        new LabelBuilder()
+          .setLabel('Name to show')
+          .setDescription('Shown in every event list instead of their server name. Leave empty to go back to it.')
+          .setTextInputComponent(
+            new TextInputBuilder().setCustomId('name').setStyle(TextInputStyle.Short).setMaxLength(32).setRequired(false),
+          ),
+      );
+  }
+
   private peopleModal(e: EventRow) {
     const users = (id: string) => new UserSelectMenuBuilder().setCustomId(id).setMinValues(0).setMaxValues(25).setRequired(false);
     return new ModalBuilder()
@@ -522,6 +553,14 @@ export class Management {
         }
         const next = this.rsvp.getEvent(e.id) ?? row;
         return i.editReply(`Done. The next ${b(next.title)} is **${boardDate(next.startAt, this.ctx.timezone)}**.`);
+      }
+      case 'names-submit': {
+        const [user] = [...i.fields.getSelectedUsers('user', true).values()];
+        const name = await this.actions.setName(e, user.id, i.fields.getTextInputValue('name'), i.user.id, 'discord');
+        return this.say(
+          i,
+          name ? `<@${user.id}> now shows as **${escapeMarkdown(name)}** in event lists.` : `<@${user.id}> shows under their server name again.`,
+        );
       }
       case 'gate-submit': {
         const roles = i.fields.getSelectedRoles('roles') ?? null;

@@ -17,11 +17,12 @@ const config = {
 } as unknown as Config;
 
 const people: Record<string, Member> = {
-  '1000000000000000001': { id: '1000000000000000001', name: 'Host', avatarUrl: null, isMod: false },
-  '1000000000000000002': { id: '1000000000000000002', name: 'Rando', avatarUrl: null, isMod: false },
-  '1000000000000000003': { id: '1000000000000000003', name: 'Mod', avatarUrl: null, isMod: true },
+  '1000000000000000001': { id: '1000000000000000001', name: 'Host', avatarUrl: null, isMod: false, isAdmin: false },
+  '1000000000000000002': { id: '1000000000000000002', name: 'Rando', avatarUrl: null, isMod: false, isAdmin: false },
+  '1000000000000000003': { id: '1000000000000000003', name: 'Mod', avatarUrl: null, isMod: true, isAdmin: false },
+  '1000000000000000004': { id: '1000000000000000004', name: 'Admin', avatarUrl: null, isMod: true, isAdmin: true },
 };
-const [HOST, RANDO, MOD] = Object.keys(people);
+const [HOST, RANDO, MOD, ADMIN] = Object.keys(people);
 
 let ctx: Awaited<ReturnType<typeof setup>>;
 async function setup() {
@@ -246,8 +247,20 @@ describe('API', () => {
     expect(r.json().event.status).toBe('cancelled');
   });
 
-  it('renaming people is gone, even for mods', async () => {
-    expect((await ctx.app.inject({ method: 'POST', url: '/api/names', headers: as(MOD), payload: { userId: RANDO, name: 'R' } })).statusCode).toBe(404);
+  it('only server admins can rename, not hosts or mods', async () => {
+    const url = `/api/events/${ctx.e.id}/name`;
+    await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/people`, headers: as(HOST), payload: { userId: RANDO } });
+    for (const who of [HOST, MOD]) {
+      expect((await ctx.app.inject({ method: 'POST', url, headers: as(who), payload: { userId: RANDO, name: 'R' } })).statusCode).toBe(403);
+    }
+    const r = await ctx.app.inject({ method: 'POST', url, headers: as(ADMIN), payload: { userId: RANDO, name: '  Joel  ' } });
+    expect(r.statusCode).toBe(200);
+    const person = r.json().roster.going.find((p: { userId: string }) => p.userId === RANDO);
+    expect(person.name).toBe('Joel');
+    expect(r.json().me.isAdmin).toBe(true);
+    expect(r.json().log.some((l: { action: string }) => /renamed .* → Joel/.test(l.action))).toBe(true);
+    const back = await ctx.app.inject({ method: 'POST', url, headers: as(ADMIN), payload: { userId: RANDO, name: '' } });
+    expect(back.json().roster.going.find((p: { userId: string }) => p.userId === RANDO).name).toBe(person.serverName);
   });
 });
 

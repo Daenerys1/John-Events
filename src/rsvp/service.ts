@@ -4,6 +4,7 @@ import { RoleService } from '../events/roles.js';
 import {
   eventLog,
   events,
+  nameOverrides,
   optOuts,
   rsvps,
   type EventRow,
@@ -97,11 +98,29 @@ export class RsvpService {
   }
 
   /**
-   * Name to show in lists: their server name (nickname, else Discord display name, else username), as last seen.
-   * Kept fresh by the bot (`refreshNames`). Nobody can rename anyone else.
+   * Name to show in lists: a name set by a server admin, else their server name (nickname, else Discord display name,
+   * else username) as last seen, kept fresh by the bot (`refreshNames`). Only admins can rename (Dec 21 rule).
    */
   nameFor(row: Pick<RsvpRow, 'userId' | 'displayName'>): string {
-    return row.displayName;
+    return this.nameOverride(row.userId) ?? row.displayName;
+  }
+
+  /** The name a server admin set for someone, if any. */
+  nameOverride(userId: string): string | null {
+    return this.db.select().from(nameOverrides).where(eq(nameOverrides.userId, userId)).get()?.displayName ?? null;
+  }
+
+  /** Admin-only rename (checked by the caller); null goes back to their server name. */
+  setNameOverride(userId: string, displayName: string | null) {
+    if (displayName) {
+      this.db
+        .insert(nameOverrides)
+        .values({ userId, displayName })
+        .onConflictDoUpdate({ target: nameOverrides.userId, set: { displayName } })
+        .run();
+    } else {
+      this.db.delete(nameOverrides).where(eq(nameOverrides.userId, userId)).run();
+    }
   }
 
   /** Everyone signed up for any open event (for refreshing names). */
