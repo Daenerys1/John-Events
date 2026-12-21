@@ -288,7 +288,7 @@ describe('Management actions', () => {
   });
 
   it('lists show the server name, refreshed when it changes', () => {
-    const { rsvp, mk } = setup();
+    const { store, rsvp, mk } = setup();
     const e = mk();
     const other = mk(1);
     rsvp.join(e, { userId: 'u', displayName: 'Starlight', source: 'button' });
@@ -297,6 +297,7 @@ describe('Management actions', () => {
     expect(rsvp.updateName('u', 'Joel').sort()).toEqual([e.id, other.id].sort());
     expect(rsvp.nameFor(rsvp.roster(e).going[0])).toBe('Joel');
     expect(rsvp.updateName('u', 'Joel')).toEqual([]); // no change, no redraw
+    expect(store.logFor(e.id).map((l) => l.action)).toContain('changed their server name: Starlight → Joel');
   });
 });
 

@@ -134,15 +134,21 @@ export class RsvpService {
     return rows.map((r) => r.userId);
   }
 
-  /** Saves someone's current server name on all their signups. Returns the events whose lists changed. */
+  /**
+   * Saves someone's current server name on all their signups and notes the change in each event's Log.
+   * Returns the events whose lists changed.
+   */
   updateName(userId: string, displayName: string): number[] {
-    const changed = this.db
-      .update(rsvps)
-      .set({ displayName })
-      .where(and(eq(rsvps.userId, userId), ne(rsvps.displayName, displayName)))
-      .returning({ eventId: rsvps.eventId })
-      .all();
-    return [...new Set(changed.map((c) => c.eventId))];
+    const stale = and(eq(rsvps.userId, userId), ne(rsvps.displayName, displayName));
+    const before = this.db.select({ eventId: rsvps.eventId, old: rsvps.displayName }).from(rsvps).where(stale).all();
+    if (before.length === 0) return [];
+    this.db.update(rsvps).set({ displayName }).where(stale).run();
+    const ids = [...new Set(before.map((b) => b.eventId))];
+    for (const id of ids) {
+      const old = before.find((b) => b.eventId === id)!.old;
+      this.log(id, { userId, source: 'button' }, `changed their server name: ${old} → ${displayName}`, 'discord');
+    }
+    return ids;
   }
 
   isFull(event: EventRow): boolean {
