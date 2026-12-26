@@ -17,6 +17,8 @@ export interface EventSummary {
   repeat: string | null;
   going: number;
   cap: number | null;
+  /** Empty when nobody hosts it yet. */
+  hostId: string;
 }
 
 export interface CalendarEvent {
@@ -86,7 +88,8 @@ export interface Detail {
     potluckEnabled: boolean;
     potluckUrl: string | null;
     potluckReady: boolean;
-    host: { id: string; name: string };
+    /** null = nobody yet (a bot made the event). */
+    host: { id: string; name: string } | null;
     discordUrl: string;
     forumUrl: string | null;
     mapUrl: string | null;
@@ -156,6 +159,7 @@ export const api = {
   editRole: (id: number, roleId: number, body: Partial<{ name: string; cap: number | null; countsTowardGoing: boolean }>) =>
     call<Detail>('PATCH', `/api/events/${id}/roles/${roleId}`, body),
   deleteRole: (id: number, roleId: number) => call<Detail>('DELETE', `/api/events/${id}/roles/${roleId}`),
+  setHost: (id: number, userId: string) => call<Detail>('POST', `/api/events/${id}/host`, { userId }),
   setName: (eventId: number, userId: string, name: string | null) => call<Detail>('POST', `/api/events/${eventId}/name`, { userId, name }),
   askConfirm: (id: number) => call<{ report: SendReport; detail: Detail }>('POST', `/api/events/${id}/confirm`),
 };

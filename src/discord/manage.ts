@@ -59,6 +59,8 @@ export type MgmtAction =
   | 'cancel-submit'
   | 'announce-submit'
   | 'people-submit'
+  | 'host'
+  | 'host-submit'
   | 'names'
   | 'names-submit';
 
@@ -120,9 +122,10 @@ export function managementPages(ctx: RenderCtx, upcoming: EventRow[], websiteUrl
     const slice = upcoming.slice(p * PER_PAGE, (p + 1) * PER_PAGE);
     slice.forEach((e, i) => {
       if (i > 0) c.addSeparatorComponents(sep());
+      const noHost = e.hostId ? '' : ' · ⚠️ no host yet';
       const settings = websiteUrl ? ` [Settings →](${websiteUrl}/events/${e.id})` : '';
       c.addTextDisplayComponents(
-        new TextDisplayBuilder().setContent(eventLines(ctx, e, { titleSuffix: settings, showRepeat: true, live: isLive(e, now) }).slice(0, 900)),
+        new TextDisplayBuilder().setContent(eventLines(ctx, e, { titleSuffix: noHost + settings, showRepeat: true, live: isLive(e, now) }).slice(0, 900)),
       );
       c.addActionRowComponents(managementButtons(e, now));
     });
@@ -197,6 +200,10 @@ export class Management {
     if (!allowed) return this.say(i, 'Only the host or a mod can manage this event.');
     if ((parsed.action === 'names' || parsed.action === 'names-submit') && !isAdmin(i.member)) {
       return this.say(i, 'Only server admins can rename people.');
+    }
+
+    if ((parsed.action === 'host' || parsed.action === 'host-submit') && !mod) {
+      return this.say(i, 'Only mods can change the host.');
     }
 
     try {
@@ -357,6 +364,14 @@ export class Management {
                 ? [new ButtonBuilder().setCustomId(mgmtId('names', e.id)).setLabel('Rename someone').setEmoji('✏️').setStyle(ButtonStyle.Secondary)]
                 : []),
             ),
+            // Its own row: the first one can already hold Discord's max of 5 buttons.
+            ...(mod
+              ? [
+                  new ActionRowBuilder<ButtonBuilder>().addComponents(
+                    new ButtonBuilder().setCustomId(mgmtId('host', e.id)).setLabel(e.hostId ? 'Change host' : 'Set host').setEmoji('👑').setStyle(ButtonStyle.Secondary),
+                  ),
+                ]
+              : []),
           ],
           flags: MessageFlags.Ephemeral,
         });
@@ -366,6 +381,8 @@ export class Management {
         return i.showModal(this.peopleModal(e));
       case 'gate':
         return i.showModal(this.gateModal(e));
+      case 'host':
+        return i.showModal(this.hostModal(e));
       case 'names':
         return i.showModal(this.namesModal(e));
       case 'skip':
@@ -492,6 +509,20 @@ export class Management {
       );
   }
 
+  private hostModal(e: EventRow) {
+    const select = new UserSelectMenuBuilder().setCustomId('user').setMinValues(1).setMaxValues(1);
+    if (e.hostId) select.setDefaultUsers(e.hostId);
+    return new ModalBuilder()
+      .setCustomId(mgmtId('host-submit', e.id))
+      .setTitle(e.hostId ? 'Change host' : 'Set host')
+      .addLabelComponents(
+        new LabelBuilder()
+          .setLabel('Host')
+          .setDescription('They can manage the event and go on the Going list. The old host stays signed up.')
+          .setUserSelectMenuComponent(select),
+      );
+  }
+
   private namesModal(e: EventRow) {
     return new ModalBuilder()
       .setCustomId(mgmtId('names-submit', e.id))
@@ -553,6 +584,12 @@ export class Management {
         }
         const next = this.rsvp.getEvent(e.id) ?? row;
         return i.editReply(`Done. The next ${b(next.title)} is **${boardDate(next.startAt, this.ctx.timezone)}**.`);
+      }
+      case 'host-submit': {
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const [user] = [...i.fields.getSelectedUsers('user', true).values()];
+        await this.actions.setHost(e, user.id, i.user.id, 'discord');
+        return i.editReply({ content: `<@${user.id}> is the host of ${b(e.title)} now.`, allowedMentions: { parse: [] } });
       }
       case 'names-submit': {
         const [user] = [...i.fields.getSelectedUsers('user', true).values()];

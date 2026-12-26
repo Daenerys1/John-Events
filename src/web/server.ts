@@ -280,7 +280,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         potluckEnabled: e.potluckEnabled,
         potluckUrl: e.potluckSheetUrl,
         potluckReady: Boolean(config.google) || Boolean(e.potluckSheetId),
-        host: { id: e.hostId, name: await nameOf(e.hostId) },
+        host: e.hostId ? { id: e.hostId, name: await nameOf(e.hostId) } : null,
         discordUrl: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
         forumUrl: e.forumThreadId ? `https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : null,
         mapUrl: e.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.location)}` : null,
@@ -559,6 +559,17 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     if (!ok) return;
     const report = await actions.askConfirm(ok.e, ok.me.id, 'web');
     return { report, detail: await detail(rsvp.getEvent(ok.e.id) ?? ok.e, ok.me) };
+  });
+
+  // Set or change the host: mods only.
+  app.post('/api/events/:id/host', async (req: FastifyRequest<{ Params: { id: string }; Body: { userId?: unknown } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    if (!ok.me.isMod) return reply.code(403).send({ error: 'Only mods can change the host.' });
+    const userId = String(req.body?.userId ?? '');
+    if (!/^\d{5,25}$/.test(userId)) throw new UserError('Pick someone to host.');
+    const row = await actions.setHost(ok.e, userId, ok.me.id, 'web');
+    return detail(row, ok.me);
   });
 
   // Renaming: server admins only (Dec 21: renaming got abused, so mods and hosts can't).

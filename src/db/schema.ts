@@ -18,6 +18,7 @@ export const events = sqliteTable(
     /** Epoch milliseconds (UTC). */
     startAt: integer('start_at').notNull(),
     endAt: integer('end_at'),
+    /** Empty = no host yet (NO_HOST): the event was created by a bot, so a mod has to pick one. */
     hostId: text('host_id').notNull(),
     /** Max Going. null = no limit. */
     cap: integer('cap'),

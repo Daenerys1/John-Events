@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { openDb } from '../src/db/client.js';
-import { EventStore } from '../src/events/store.js';
+import { EventStore, NO_HOST } from '../src/events/store.js';
 import { RsvpService } from '../src/rsvp/service.js';
 import { EventActions, UserError } from '../src/discord/actions.js';
 import { buildServer, type Member } from '../src/web/server.js';
@@ -40,6 +40,7 @@ async function setup() {
     react: vi.fn(async () => {}),
     reactors: vi.fn(async (): Promise<string[]> => []),
     displayName: vi.fn(async (id: string) => people[id]?.name ?? id),
+    person: vi.fn(async (id: string) => (people[id] ? { name: people[id].name, bot: false } : null)),
   };
   const actions = new EventActions(config, store, rsvp, bridge);
   const directory = {
@@ -85,6 +86,30 @@ describe('login', () => {
     expect(outsider.headers.location).toBe('/?login=not-a-member');
     const badState = await ctx.app.inject({ url: `/auth/callback?code=${HOST}&state=nope`, headers: { cookie: `je_oauth_state=${state}` } });
     expect(badState.headers.location).toBe('/?login=failed');
+  });
+});
+
+describe('host', () => {
+  it('mods set the host of an event nobody hosts; the new host can then manage it; hosts can’t hand it on', async () => {
+    const e = ctx.store.create({
+      discordEventId: 'd2', guildId: 'g', title: 'Old bot event', description: '', location: '',
+      startAt: Date.now() + 86_400_000, endAt: null, hostId: NO_HOST, status: 'scheduled',
+    });
+    const open = (uid: string) => ctx.app.inject({ url: `/api/events/${e.id}`, headers: as(uid) });
+    const setHost = (uid: string, userId: string) =>
+      ctx.app.inject({ method: 'POST', url: `/api/events/${e.id}/host`, headers: as(uid), payload: { userId } });
+
+    expect((await open(MOD)).json().event.host).toBeNull();
+    expect((await setHost(RANDO, RANDO)).statusCode).toBe(403);
+    expect((await setHost(MOD, '999999999999999999')).json().error).toMatch(/isn’t in the server/);
+
+    const done = await setHost(MOD, RANDO);
+    expect(done.json().event.host).toEqual({ id: RANDO, name: 'Rando' });
+    expect(done.json().roster.going[0]).toMatchObject({ userId: RANDO, isHost: true });
+    expect((await open(RANDO)).statusCode).toBe(200);
+    const handOn = await setHost(RANDO, HOST);
+    expect(handOn.statusCode).toBe(403);
+    expect(handOn.json().error).toMatch(/Only mods/);
   });
 });
 

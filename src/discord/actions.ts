@@ -47,6 +47,8 @@ export interface Bridge {
   /** DM someone. Resolves false if their DMs are closed. */
   dm(userId: string, payload: MessageCreateOptions): Promise<boolean>;
   displayName(userId: string): Promise<string>;
+  /** Someone in the server, or null if they aren't in it. */
+  person(userId: string): Promise<{ name: string; bot: boolean } | null>;
   /** Add the bot's own reactions to a message. Optional (tests). */
   react?(channelId: string, messageId: string, emojis: string[]): Promise<void>;
   /** IDs of people (not the bot) who reacted with any of these emojis. Optional (tests). */
@@ -547,6 +549,25 @@ export class EventActions {
     if (res.changed) this.store.log(e.id, `added ${displayName} → ${res.outcome}`, via, actorId);
     await this.bridge.handleResult(e, res, userId);
     return res.outcome;
+  }
+
+  /**
+   * Mods only (the caller checks): makes a server member the host. They go on the Going list even if it's full;
+   * the previous host stays signed up as a regular person.
+   */
+  async setHost(e: EventRow, userId: string, actorId: string, via: Via): Promise<EventRow> {
+    if (e.status !== 'scheduled' && e.status !== 'active') throw new UserError('This event is over.');
+    const person = await this.bridge.person(userId);
+    if (!person) throw new UserError('That person isn’t in the server.');
+    if (person.bot) throw new UserError('A bot can’t be the host. Pick a person.');
+    if (userId === e.hostId) return e;
+    const before = e.hostId ? (this.rsvp.nameOverride(e.hostId) ?? (await this.bridge.displayName(e.hostId).catch(() => 'someone'))) : 'nobody';
+    const row = this.store.setHost(e.id, userId);
+    this.store.log(e.id, `changed the host: ${before} → ${this.rsvp.nameOverride(userId) ?? person.name}`, via, actorId);
+    const res = this.rsvp.join(row, { userId, displayName: person.name, source: 'host', bypassClosed: true, bypassCap: true });
+    // The host changed even if they were already Going, so always redraw.
+    await this.bridge.handleResult(row, { ...res, changed: true }, userId);
+    return this.rsvp.getEvent(e.id) ?? row;
   }
 
   async removePerson(e: EventRow, userId: string, actorId: string, via: Via) {

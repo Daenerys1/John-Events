@@ -21,7 +21,7 @@ import {
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import type { EventRow, EventStatus, RsvpRow } from '../db/schema.js';
-import { EventStore, endsAt, isOver, type ScheduledEventInfo } from '../events/store.js';
+import { EventStore, NO_HOST, endsAt, isOver, type ScheduledEventInfo } from '../events/store.js';
 import { RsvpService, type RsvpResult } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { PagedChannel } from './board.js';
@@ -139,6 +139,10 @@ export class EventBot {
       displayName: async (userId) => {
         const user = await this.client.users.fetch(userId);
         return this.displayName(user);
+      },
+      person: async (userId) => {
+        const m = await (await this.guild()).members.fetch(userId).catch(() => null);
+        return m ? { name: m.displayName, bot: m.user.bot } : null;
       },
     }, config.google ? new GoogleSheets(config.google) : null);
     this.manage = new Management(config, this.rsvp, this.ctx, this.actions);
@@ -469,7 +473,7 @@ export class EventBot {
 
   /** "Tell me who joins and leaves": DMs the host about RSVP changes made by other people. */
   private async notifyHost(event: EventRow, res: RsvpResult, userId?: string) {
-    if (!event.notifyHost) return;
+    if (!event.notifyHost || !event.hostId) return;
     const nameOf = async (id: string) => {
       const row = this.rsvp.roster(event).going.find((r) => r.userId === id);
       if (row) return this.rsvp.nameFor(row);
@@ -696,17 +700,22 @@ export class EventBot {
     return this.client.guilds.fetch(this.config.guildId);
   }
 
-  /** Adds the event to the DB with the host as Going. */
+  /**
+   * Adds the event to the DB with the host as Going. An event some bot created (the old event bot, or ours without
+   * a known maker) gets no host and nobody Going; a mod sets the host later.
+   */
   private async importEvent(e: GuildScheduledEvent, quiet = false): Promise<EventRow> {
     const info = toInfo(e);
     // Made by the bot from "Create an event": the person who filled in the form is the host.
     const pending = e.creatorId === this.client.user?.id ? this.pendingCreates.get(EventBot.pendingKey(info.title, info.startAt)) : undefined;
     if (pending) info.hostId = pending.hostId;
+    const host = info.hostId ? await this.client.users.fetch(info.hostId).catch(() => null) : null;
+    if (host?.bot) info.hostId = NO_HOST;
     let row = this.store.create(info, { quiet });
     if (pending && pending.cap != null) {
       row = this.store.applyEdit(row, { title: row.title, description: row.description, location: row.location, startAt: row.startAt, endAt: row.endAt, cap: pending.cap });
     }
-    const host = await this.client.users.fetch(row.hostId).catch(() => null);
+    if (!row.hostId) return row;
     this.rsvp.join(row, {
       userId: row.hostId,
       displayName: host ? await this.displayName(host) : 'Host',
@@ -832,7 +841,7 @@ function toInfo(e: GuildScheduledEvent): ScheduledEventInfo {
     location,
     startAt: e.scheduledStartTimestamp ?? Date.now(),
     endAt: e.scheduledEndTimestamp ?? null,
-    hostId: e.creatorId ?? e.client.user.id,
+    hostId: e.creatorId ?? NO_HOST,
     status: toStatus(e.status),
     repeat: e.recurrenceRule ? repeatFromDiscord(e.recurrenceRule) : undefined,
   };

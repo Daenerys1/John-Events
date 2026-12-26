@@ -3,6 +3,9 @@ import type { Db } from '../db/client.js';
 import { eventLog, events, eventSkips, type EventRow, type EventStatus } from '../db/schema.js';
 import { parseCap } from './cap.js';
 
+/** `hostId` of an event nobody hosts yet, e.g. one another bot created on Discord. A mod can set the host. */
+export const NO_HOST = '';
+
 /** The fields we copy from a Discord scheduled event. */
 export interface ScheduledEventInfo {
   discordEventId: string;
@@ -87,7 +90,7 @@ export class EventStore {
       .get();
     this.db
       .insert(eventLog)
-      .values({ eventId: row.id, at: Date.now(), actorId: info.hostId, action: 'created the event', via: 'discord' })
+      .values({ eventId: row.id, at: Date.now(), actorId: info.hostId || null, action: 'created the event', via: 'discord' })
       .run();
     return row;
   }
@@ -128,6 +131,10 @@ export class EventStore {
 
   setStatus(id: number, status: EventStatus): EventRow {
     return this.db.update(events).set({ status }).where(eq(events.id, id)).returning().get();
+  }
+
+  setHost(id: number, hostId: string): EventRow {
+    return this.db.update(events).set({ hostId }).where(eq(events.id, id)).returning().get();
   }
 
   setSignupsOpen(id: number, open: boolean): EventRow {
