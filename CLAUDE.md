@@ -230,7 +230,9 @@ leftover environment variables (`dotenv` with `override: true`).
 `<ip>.sslip.io`), ufw 22/80/443, unattended upgrades, a `johnevents` system user and a `john-events` systemd service
 (code in `/opt/john-events`). `john-events` command (`deploy/linux/bot.sh`) = status/logs/start/stop/restart/update/
 backup/domain/uninstall; backup zips use the same layout as `bot.ps1 backup` (`.env` + `events.sqlite`), so they move
-both ways.
+both ways (newest 14 zips kept on the server). `deploy/windows/server-backup.ps1` (`setup <ip>` / run / status / remove) runs
+on the user's own PC instead of paying for Hetzner Backups: an hourly per-user scheduled task that, once a day, runs
+`john-events backup` over SSH and downloads the zip to `~\John-Events-Backups` (30 kept; popup after 3 days without one).
 
 ## Code map
 
