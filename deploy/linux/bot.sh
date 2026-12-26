@@ -50,6 +50,8 @@ case "$cmd" in
     zip_path="$BACKUPS/john-events-backup-$(date +%Y-%m-%d_%H-%M).zip"
     (cd "$tmp" && zip -q -j "$zip_path" events.sqlite .env 2>/dev/null || zip -q -j "$zip_path" events.sqlite)
     rm -rf "$tmp"; chmod 600 "$zip_path"
+    # A PC that downloads one daily (deploy/windows/server-backup.ps1) would fill the disk otherwise.
+    find "$BACKUPS" -maxdepth 1 -name 'john-events-backup-*.zip' | sort -r | tail -n +15 | xargs -r -d '\n' rm -f
     ok "Backup: $zip_path"
     echo "Copy it to your PC (run in PowerShell on the PC):  scp root@$(public_ipv4):$zip_path ."
     warn "It holds the bot token and other secrets (.env). Keep it private; never post it in Discord."

@@ -14,7 +14,8 @@ website over HTTPS on your own domain.
 
 A Discord bot doesn't care where it lives: Discord's servers are global, and an extra ~0.15 s on a button click
 isn't something anyone notices. So pick Europe unless there's a reason not to. Optional **Backups** add 20%
-(about $1.40) and keep 7 daily snapshots of the whole server; recommended. Hetzner bills by the hour up to a
+(about $1.40) and keep 7 daily snapshots of the whole server; skip them if you do the free daily backup to your own
+PC (Part 8). Hetzner bills by the hour up to a
 fixed monthly cap, so the price never goes over what's listed.
 
 ## Part 1: Hetzner account (whoever pays)
@@ -67,7 +68,7 @@ In the project: **Servers** (left menu) → **Add Server**. Go down the page:
    - **Add rule**: TCP, port **443**, sources Any IPv4 + Any IPv6 (the website).
    - Outbound: leave empty (everything allowed).
    Click **Create Firewall**, go back to the server tab, refresh the firewall list, tick `john-events`.
-8. **Backups:** tick it (recommended, +20%).
+8. **Backups:** leave it off if you'll do Part 8 (free daily backup to your PC); otherwise tick it (+20%).
 9. **Placement groups, Labels, Cloud config:** skip.
 10. **Name:** `john-events`.
 11. **Create & Buy now.** About 30 seconds later it shows a green dot and an **IPv4 address** like `5.75.123.45`.
@@ -141,6 +142,23 @@ If it stops with "X is empty in .env": `nano /opt/john-events/.env`, fill it in,
 Test it: run `john-events status` on the server, open the website and log in, make a test event in Discord,
 and press Join.
 
+## Part 8: Daily backup to your PC (free)
+
+On your own Windows PC (the one whose SSH key the server knows), in PowerShell, in your John-Events folder:
+
+```powershell
+git pull
+powershell -ExecutionPolicy Bypass -File deploy\windows\server-backup.ps1 setup <IP>
+```
+
+It makes the first backup right away and then one a day, in `C:\Users\<you>\John-Events-Backups` (newest 30 kept).
+It checks once an hour while you're logged in to Windows, so if the PC was off it catches up later that day or the next. Each download
+is checked against the server's copy, and if none has worked for 3 days a message pops up.
+
+Same command with `status`, `run` (one right now) or `remove` instead of `setup <IP>`. If the server's IP changes, run
+`setup` again with the new one. The zips hold the bot token (`.env`), so keep that folder out of OneDrive and don't
+share it. To restore one, copy it to a server and use `setup.sh --restore` (Parts 5 and 6).
+
 ## Day to day
 
 Log in with `ssh root@<IP>`, then:
@@ -151,14 +169,13 @@ Log in with `ssh root@<IP>`, then:
 | `john-events logs` | Live log (Ctrl+C stops watching; the bot keeps running) |
 | `john-events update` | Backup, pull the newest version from GitHub, install, build, restart |
 | `john-events restart` / `stop` / `start` | What it says |
-| `john-events backup` | Zip of the database + `.env` in `/opt/john-events/backups/`, and the `scp` line to copy it to your PC |
+| `john-events backup` | Zip of the database + `.env` in `/opt/john-events/backups/`, and the `scp` line to copy it to your PC (newest 14 kept) |
 | `john-events domain <name>` | Switch the website to another domain (HTTPS is automatic) |
 
 `exit` logs you out of the server.
 
 The bot also copies its database every day to `/opt/john-events/data/backups/` (14 kept). Those live on the same
-disk, so Hetzner's Backups option (or an occasional `john-events backup` + `scp` to your PC) is what saves you if the
-server itself dies.
+disk, so the daily backup to your PC (Part 8) or Hetzner's Backups option is what saves you if the server itself dies.
 
 Security updates install by themselves; if one needs a reboot, the server reboots at 3 AM Pacific and the bot comes
 back on its own within a minute.
