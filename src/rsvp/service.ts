@@ -37,6 +37,8 @@ export interface Actor {
   source: RsvpSource;
   /** Admins and the host can add people while signups are closed. */
   bypassClosed?: boolean;
+  /** Goes straight to Going even when it's full (a newly set host never waits in line). */
+  bypassCap?: boolean;
 }
 
 export interface Roster {
@@ -165,7 +167,7 @@ export class RsvpService {
       if (!event.signupsOpen && !actor.bypassClosed) return result('signups_closed');
 
       const cap = this.capOf(event);
-      const hasRoom = cap == null || this.goingCount(event.id) < cap;
+      const hasRoom = actor.bypassCap || cap == null || this.goingCount(event.id) < cap;
       const status: RsvpStatus = hasRoom ? 'going' : 'waitlist';
       if (existing?.status === 'waitlist' && status === 'waitlist') {
         return this.touch(existing, actor, 'already');

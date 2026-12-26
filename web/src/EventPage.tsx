@@ -45,7 +45,7 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
         <StatusBadge status={e.status} signupsOpen={e.signupsOpen} />
       </div>
       <p className="muted">
-        Hosted by {e.host.name} · <a href={e.discordUrl}>Discord event</a>
+        {e.host ? `Hosted by ${e.host.name}` : 'No host yet'} · <a href={e.discordUrl}>Discord event</a>
         {e.forumUrl && (
           <>
             {' '}
@@ -90,6 +90,7 @@ function Section({ title, children, right }: { title: string; children: ReactNod
 function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
   const e = d.event;
   const [editing, setEditing] = useState(false);
+  const [pickingHost, setPickingHost] = useState(false);
   const [f, setF] = useState(() => formFrom(d));
   useEffect(() => setF(formFrom(d)), [d]);
 
@@ -192,6 +193,28 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
       <dl className="details">
         <dt>When</dt>
         <dd>{e.when}</dd>
+        <dt>Host</dt>
+        <dd>
+          {e.host ? e.host.name : <span className="muted">nobody yet</span>}
+          {live && d.me.isMod && (
+            <>
+              {' '}
+              ·{' '}
+              <button className="link" onClick={() => setPickingHost(!pickingHost)}>
+                {pickingHost ? 'Never mind' : e.host ? 'Change' : 'Set host'}
+              </button>
+            </>
+          )}
+          {live && pickingHost && (
+            <MemberSearch
+              action="Make host"
+              onPick={(m) => {
+                setPickingHost(false);
+                void run(() => api.setHost(e.id, m.id), () => `${m.name} is the host now.`);
+              }}
+            />
+          )}
+        </dd>
         <dt>Where</dt>
         <dd>
           {e.location || <span className="muted">not set</span>}
@@ -561,16 +584,30 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
 }
 
 function AddPerson({ d, run }: { d: Detail; run: Run }) {
+  return (
+    <div className="add-person">
+      <h3>Add or invite someone</h3>
+      <MemberSearch
+        action="Add"
+        onPick={(m) => void run(() => api.addPerson(d.event.id, m.id), (r) => `${m.name}: ${r.outcome === 'already' ? 'already going' : r.outcome}.`)}
+      />
+    </div>
+  );
+}
+
+type FoundMember = { id: string; name: string; avatarUrl: string | null };
+
+/** Search the server by name; each result gets a button with the `action` label. */
+function MemberSearch({ action, onPick }: { action: string; onPick: (m: FoundMember) => void }) {
   const [q, setQ] = useState('');
-  const [found, setFound] = useState<{ id: string; name: string; avatarUrl: string | null }[]>([]);
+  const [found, setFound] = useState<FoundMember[]>([]);
   useEffect(() => {
     if (q.trim().length < 2) return setFound([]);
     const t = setTimeout(() => api.members(q).then(setFound).catch(() => setFound([])), 250);
     return () => clearTimeout(t);
   }, [q]);
   return (
-    <div className="add-person">
-      <h3>Add or invite someone</h3>
+    <>
       <input placeholder="Search the server by name" value={q} onChange={(x) => setQ(x.target.value)} />
       {found.length > 0 && (
         <ul className="people">
@@ -582,16 +619,16 @@ function AddPerson({ d, run }: { d: Detail; run: Run }) {
                 className="small"
                 onClick={() => {
                   setQ('');
-                  void run(() => api.addPerson(d.event.id, m.id), (r) => `${m.name}: ${r.outcome === 'already' ? 'already going' : r.outcome}.`);
+                  onPick(m);
                 }}
               >
-                Add
+                {action}
               </button>
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </>
   );
 }
 

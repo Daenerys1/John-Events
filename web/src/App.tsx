@@ -165,6 +165,7 @@ function EventList({ me, go }: { me: Me; go: (to: string) => void }) {
                 {e.when}
                 {e.location && ` · ${e.location}`}
                 {e.repeat && ` · 🔁 ${e.repeat}`}
+                {!e.hostId && ' · ⚠️ no host yet'}
               </div>
             </div>
             <div className="stats">

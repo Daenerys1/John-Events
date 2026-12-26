@@ -78,6 +78,10 @@ function names(ctx: RenderCtx, event: EventRow, rows: Roster['going']): string {
     .join(', ');
 }
 
+function hostLine(event: EventRow): string {
+  return `**Host:** ${event.hostId ? `<@${event.hostId}>` : 'not set yet'}`;
+}
+
 function goingCount(ctx: RenderCtx, event: EventRow, roster: Roster): string {
   const cap = ctx.rsvp.capOf(event);
   return cap != null ? `${roster.going.length}/${cap}` : `${roster.going.length}`;
@@ -202,7 +206,7 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
   head.push('', `🗓️ ${when}`);
   if (event.location) head.push(`📍 ${event.location}`);
   if (event.potluckEnabled && event.potluckSheetUrl) head.push(`🍲 [Potluck sheet](${event.potluckSheetUrl}): add what you’re bringing`);
-  head.push(`**Host:** <@${event.hostId}>`);
+  head.push(hostLine(event));
   if (allowedRoles(event).length) head.push(gateLine(event));
   const cap = ctx.rsvp.capOf(event);
   if (cap != null) head.push(`**RSVP limit:** ${cap}${ctx.rsvp.rolesSetCap(event) ? ' (the roles added up)' : ''}`);
@@ -305,7 +309,7 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
   if (event.description) lines.push(event.description.slice(0, 900));
   lines.push('', `🗓️ ${when}`);
   if (event.location) lines.push(`📍 ${event.location}`);
-  lines.push(`**Host:** <@${event.hostId}>`);
+  lines.push(hostLine(event));
   if (allowedRoles(event).length) lines.push(gateLine(event));
   if (event.discordEventId) lines.push(`[Open the Discord event](https://discord.com/events/${event.guildId}/${event.discordEventId})`);
   if (event.status === 'cancelled') return [...lines, '', '❌ **This event was cancelled.**'].join('\n').slice(0, 2000);

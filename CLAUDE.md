@@ -72,6 +72,11 @@ Close signups, End (while live) or More…, Cancel (red). Create an event = pop-
 (`DEFAULT_LENGTH_HOURS`) for new events, and Edit keeps the current length. The website has an Ends field. Advanced Settings is a normal button that privately
 replies with the website link for hosts (of any open event) and mods, and a polite no for everyone else.
 
+**Host**: whoever created the Discord event. If a bot created it (the old event bot), `host_id` is empty (`NO_HOST`):
+nobody is Going for it, cards say "Host: not set yet", and the panel and website flag "⚠️ no host yet". **Mods only** can
+set or change the host (`EventActions.setHost`): #event-management More… → 👑 Set / Change host, or Host in the website's
+Event details (`POST /api/events/:id/host`). The new host goes on Going even if it's full; the old one stays signed up.
+
 **Names**: lists show each person's server name (nickname, else Discord display name, else username), saved on their
 RSVP rows and re-read every 15 minutes and whenever they click (`refreshNames` / `noteName` in bot.ts; the bot has no
 Server Members intent, so it isn't told about nickname changes). **Only server admins** (Discord Administrator

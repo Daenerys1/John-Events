@@ -119,6 +119,7 @@ describe('Management actions', () => {
       send: vi.fn(async () => {}),
       dm: vi.fn(async () => true),
       displayName: vi.fn(async (id: string) => id.toUpperCase()),
+      person: vi.fn(async (id: string) => ({ name: id.toUpperCase(), bot: id === 'oldbot' })),
     };
   }
   const cfg = { modRoleIds: [] } as unknown as Config;
@@ -267,6 +268,30 @@ describe('Management actions', () => {
     const m = make(store, rsvp, ctx);
     await m.handle(fakeModal(mgmtId('repeat-submit', e.id), 'host', { repeat: 'biweekly' }).i);
     expect(rsvp.getEvent(e.id)!.repeat).toBe('biweekly');
+  });
+
+  it('host: mods change it even when full, the old host stays signed up; not for hosts, not to a bot', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const e = mk(); // limit 2
+    for (const u of ['host', 'a', 'b']) rsvp.join(e, { userId: u, displayName: u, source: 'button' });
+    const h = host();
+    const m = make(store, rsvp, ctx, h);
+    const pick = async (by: string, user: string, perms: bigint[] = []) => {
+      const f = fakeModal(mgmtId('host-submit', e.id), by, { user }, perms);
+      await m.handle(f.i);
+      return f.replies.at(-1);
+    };
+    expect(await pick('host', 'b')).toMatch(/Only mods/);
+    expect(await pick('mod', 'oldbot', [P.ManageEvents])).toMatch(/bot can’t be the host/);
+    expect(rsvp.getEvent(e.id)!.hostId).toBe('host');
+
+    expect(await pick('mod', 'b', [P.ManageEvents])).toContain('<@b> is the host');
+    const row = rsvp.getEvent(e.id)!;
+    expect(row.hostId).toBe('b');
+    expect(rsvp.roster(row).going.map((r) => r.userId)).toEqual(['b', 'host', 'a']);
+    expect(rsvp.roster(row).waitlist).toEqual([]);
+    expect(store.logFor(e.id).map((l) => l.action)).toContain('changed the host: HOST → B');
+    expect(h.handleResult).toHaveBeenCalledOnce();
   });
 
   it('renaming is for server admins only (not hosts or mods)', async () => {

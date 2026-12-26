@@ -26,6 +26,7 @@ function setup(opts: { sheets?: boolean; thread?: boolean } = {}) {
     pin: vi.fn(async () => {}),
     dm: vi.fn(async () => true),
     displayName: vi.fn(async (id: string) => id),
+    person: vi.fn(async (id: string) => ({ name: id, bot: false })),
   };
   const sheets = {
     create: vi.fn(async () => ({ id: 'sheet1', url: 'https://docs.google.com/spreadsheets/d/sheet1' })),
