@@ -12,7 +12,8 @@
     "build:web": "vite build",
     "dev:web": "vite",
     "google:auth": "tsx scripts/google-auth.ts",
-    "backup": "tsx scripts/backup.ts"
+    "backup": "tsx scripts/backup.ts",
+    "import-old": "tsx scripts/import-old-bot.ts"
   },
   "repository": {
     "type": "git",

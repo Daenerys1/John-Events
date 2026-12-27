@@ -4,6 +4,7 @@ import { openDb } from '../src/db/client.js';
 import { EventBot } from '../src/discord/bot.js';
 import { forumStarter, signupCard } from '../src/discord/render.js';
 import { RsvpService } from '../src/rsvp/service.js';
+import { applyEvent } from '../src/import/oldBot.js';
 import type { Config } from '../src/config.js';
 
 const OLD_BOT = '900';
@@ -77,5 +78,27 @@ describe('importing events a bot created', () => {
     const again = s.rsvp.getEventByDiscordId('d1')!;
     expect(again.hostId).toBe(PERSON);
     expect(s.rsvp.roster(again).going.map((r) => r.userId)).toEqual([PERSON, FAN]);
+  });
+
+  it('after importing the old bot’s roster, a restart keeps it and DMs nobody', async () => {
+    const s = setup();
+    s.live.set('d1', s.discordEvent('d1', OLD_BOT));
+    await s.b.reconcile();
+    const row = s.rsvp.getEventByDiscordId('d1')!;
+    // FAN is Interested from an earlier week; the old list has the host and someone who only pressed Join there.
+    const live = { discordEventId: 'd1', title: 'Event d1', startAt: row.startAt, interested: [FAN] };
+    applyEvent(s.b.db, row, {
+      live, title: 'Event d1', hostId: PERSON, cap: 5, signupsOpen: false, repeat: null,
+      going: [PERSON, '300'], maybe: ['400'], waitlist: [], unsure: [], checked: [], gone: [], potluck: [],
+    }, new Map());
+    await s.b.reconcile();
+    const after = s.rsvp.getEventByDiscordId('d1')!;
+    expect(after).toMatchObject({ hostId: PERSON, cap: 5, signupsOpen: false });
+    const roster = s.rsvp.roster(after);
+    expect(roster.going.map((r) => r.userId)).toEqual([PERSON, '300']);
+    expect(roster.maybe.map((r) => r.userId)).toEqual(['400']);
+    expect(s.dms).not.toHaveBeenCalled();
+    expect(s.openPost).not.toHaveBeenCalled();
+    expect(s.channels).not.toHaveBeenCalled();
   });
 });

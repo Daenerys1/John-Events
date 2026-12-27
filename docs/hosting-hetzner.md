@@ -170,6 +170,7 @@ Log in with `ssh root@<IP>`, then:
 | `john-events update` | Backup, pull the newest version from GitHub, install, build, restart |
 | `john-events restart` / `stop` / `start` | What it says |
 | `john-events backup` | Zip of the database + `.env` in `/opt/john-events/backups/`, and the `scp` line to copy it to your PC (newest 14 kept) |
+| `john-events import-old` / `import-old apply` | One-time: preview, then copy, hosts, signups and limits from the old Event-Manager bot's posts |
 | `john-events domain <name>` | Switch the website to another domain (HTTPS is automatic) |
 
 `exit` logs you out of the server.
