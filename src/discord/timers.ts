@@ -20,16 +20,16 @@ export const ARCHIVE_DELAY = 3 * HOUR;
 /** The potluck "bring something" reminder goes out a day before (or right away if the sheet is made later). */
 export const POTLUCK_REMINDER_LEAD = 24 * HOUR;
 
-export type TimerAction = 'go-live' | 'end-live' | 'go-live-reminders' | 'end-live-reminders' | 'remind-potluck' | 'remind-hour' | 'skip-hour' | 'remind-start' | 'skip-start' | 'archive';
+export type TimerAction = 'go-live' | 'end-live' | 'remove-events-card' | 'remind-potluck' | 'remind-hour' | 'skip-hour' | 'remind-start' | 'skip-start' | 'archive';
 
 /** Pure: what's due for this event right now. Unit tested. */
 export function dueActions(e: EventRow, now: number): TimerAction[] {
   const live = isLive(e, now);
   const out: TimerAction[] = [];
-  if (e.liveMessageId && !live) out.push('end-live');
-  if (e.liveReminderMessageId && !live) out.push('end-live-reminders');
+  // The card used to go in #events too; one still up from then is taken down.
+  if (e.liveMessageId) out.push('remove-events-card');
+  if (e.liveReminderMessageId && !live) out.push('end-live');
   if (e.status !== 'scheduled' && e.status !== 'active') return out;
-  if (!e.liveAnnounced && live) out.push('go-live');
   if (e.potluckEnabled && e.potluckSheetUrl && !e.potluckReminderSent && now >= e.startAt - POTLUCK_REMINDER_LEAD && now < e.startAt) {
     out.push('remind-potluck');
   }
@@ -40,7 +40,7 @@ export function dueActions(e: EventRow, now: number): TimerAction[] {
     out.push(now < e.startAt + START_REMINDER_GRACE ? 'remind-start' : 'skip-start');
   }
   // After the start reminder, so the card sits under the ping.
-  if (!e.liveReminderAnnounced && live) out.push('go-live-reminders');
+  if (!e.liveReminderAnnounced && live) out.push('go-live');
   if (now >= endsAt(e) + ARCHIVE_DELAY) out.push('archive');
   return out;
 }
@@ -121,28 +121,23 @@ export class Timers {
       }
       case 'go-live': {
         // Mark first: a failed post is logged, never retried every 30s.
-        let row = this.store.setLive(e.id, { liveAnnounced: true, liveMessageId: null });
-        const id = await this.postLive(row, this.config.eventsChannelId, e.liveMessageId);
-        if (id) row = this.store.setLive(e.id, { liveMessageId: id });
-        await this.hooks.afterChange(row);
-        return;
-      }
-      case 'go-live-reminders': {
-        if (!this.config.remindersChannelId) return;
-        const row = this.store.setLive(e.id, { liveReminderAnnounced: true, liveReminderMessageId: null });
-        const id = await this.postLive(row, this.config.remindersChannelId, e.liveReminderMessageId);
-        if (id) this.store.setLive(e.id, { liveReminderMessageId: id });
+        let row = this.store.setLive(e.id, { liveReminderAnnounced: true, liveReminderMessageId: null });
+        if (this.config.remindersChannelId) {
+          const id = await this.postLive(row, this.config.remindersChannelId, e.liveReminderMessageId);
+          if (id) row = this.store.setLive(e.id, { liveReminderMessageId: id });
+        }
+        await this.hooks.afterChange(row); // #event-management shows End while live
         return;
       }
       case 'end-live': {
-        const row = this.store.setLive(e.id, { liveMessageId: null });
-        await this.deleteLive(e, this.config.eventsChannelId, e.liveMessageId!);
+        const row = this.store.setLive(e.id, { liveReminderMessageId: null });
+        if (this.config.remindersChannelId) await this.deleteLive(e, this.config.remindersChannelId, e.liveReminderMessageId!);
         await this.hooks.afterChange(row);
         return;
       }
-      case 'end-live-reminders':
-        this.store.setLive(e.id, { liveReminderMessageId: null });
-        if (this.config.remindersChannelId) await this.deleteLive(e, this.config.remindersChannelId, e.liveReminderMessageId!);
+      case 'remove-events-card':
+        this.store.setLive(e.id, { liveMessageId: null });
+        await this.deleteLive(e, this.config.eventsChannelId, e.liveMessageId!);
         return;
       case 'remind-potluck':
         await this.hooks.potluckReminder(this.rsvp.getEvent(e.id) ?? e);
@@ -179,29 +174,26 @@ export class Timers {
     }
   }
 
-  /** Edits the posted cards when something on them changed (forum post linked later, new title, place or end time). */
+  /** Edits the posted card when something on it changed (forum post linked later, new title, place or end time). */
   private async refreshLive(eventId: number, now: number) {
     const e = this.rsvp.getEvent(eventId);
-    if (!e || !isLive(e, now)) return;
+    const channelId = this.config.remindersChannelId;
+    const messageId = e?.liveReminderMessageId;
+    if (!e || !channelId || !messageId || !isLive(e, now)) return;
     const card = liveMessage(e);
     const shown = JSON.stringify(card.toJSON());
-    for (const [channelId, messageId] of [
-      [this.config.eventsChannelId, e.liveMessageId],
-      [this.config.remindersChannelId, e.liveReminderMessageId],
-    ]) {
-      if (!channelId || !messageId || this.liveShown.get(messageId) === shown) continue;
-      // Mark first: a failed edit is logged, not retried every 30s.
-      this.liveShown.set(messageId, shown);
-      try {
-        const channel = await this.channel(channelId);
-        await channel.messages.edit(messageId, {
-          components: [card],
-          flags: MessageFlags.IsComponentsV2,
-          allowedMentions: { parse: [] },
-        });
-      } catch (err) {
-        log.warn(`Couldn't update the "happening now" message for "${e.title}"`, err);
-      }
+    if (this.liveShown.get(messageId) === shown) return;
+    // Mark first: a failed edit is logged, not retried every 30s.
+    this.liveShown.set(messageId, shown);
+    try {
+      const channel = await this.channel(channelId);
+      await channel.messages.edit(messageId, {
+        components: [card],
+        flags: MessageFlags.IsComponentsV2,
+        allowedMentions: { parse: [] },
+      });
+    } catch (err) {
+      log.warn(`Couldn't update the "happening now" message for "${e.title}"`, err);
     }
   }
 

@@ -6,7 +6,7 @@ import { EventStore } from '../src/events/store.js';
 import { RsvpService } from '../src/rsvp/service.js';
 import { nextOccurrence, repeatFromDiscord } from '../src/events/recurrence.js';
 import { dueActions, Timers, ARCHIVE_DELAY } from '../src/discord/timers.js';
-import { eventLines, pastEventLine, reminderMessages } from '../src/discord/render.js';
+import { boardPages, eventLines, pastEventLine, reminderMessages } from '../src/discord/render.js';
 import { isLive } from '../src/events/store.js';
 import type { Config } from '../src/config.js';
 
@@ -35,12 +35,12 @@ describe('dueActions', () => {
   it('hour reminder from 1h before', () => expect(dueActions(e, start - 59 * M)).toEqual(['remind-hour']));
   it('skips a too-late hour reminder', () => expect(dueActions(e, start - 2 * M)).toEqual(['skip-hour']));
   it('start reminder at start (and the live notice)', () =>
-    expect(dueActions({ ...e, reminderHourSent: true }, start + M)).toEqual(['go-live', 'remind-start', 'go-live-reminders']));
+    expect(dueActions({ ...e, reminderHourSent: true }, start + M)).toEqual(['remind-start', 'go-live']));
   it('skips start reminder after a long outage, still says it is live', () =>
-    expect(dueActions({ ...e, reminderHourSent: true }, start + H)).toEqual(['go-live', 'skip-start', 'go-live-reminders']));
+    expect(dueActions({ ...e, reminderHourSent: true }, start + H)).toEqual(['skip-start', 'go-live']));
   it('live notice once; started early on Discord counts as live', () => {
-    expect(dueActions({ ...e, reminderHourSent: true, reminderStartSent: true, liveAnnounced: true, liveReminderAnnounced: true }, start + M)).toEqual([]);
-    expect(dueActions({ ...e, status: 'active' }, start - 2 * H)).toEqual(['go-live', 'go-live-reminders']);
+    expect(dueActions({ ...e, reminderHourSent: true, reminderStartSent: true, liveReminderAnnounced: true }, start + M)).toEqual([]);
+    expect(dueActions({ ...e, status: 'active' }, start - 2 * H)).toEqual(['go-live']);
   });
   it('archives 3h after the end (start + 3h when no end)', () => {
     const done = { ...e, reminderHourSent: true, reminderStartSent: true };
@@ -153,41 +153,38 @@ describe('Timers', () => {
     expect(sent[0].users).toEqual(['host', 'a']);
   });
 
-  it('posts "happening now" in #events at the start (no pings), shows it on the board, deletes it at the end', async () => {
+  it('posts "happening now" only in #event-reminders (no pings), nothing in #events, deletes it at the end', async () => {
     const { store, rsvp, ctx, mk } = setup();
-    const start = Date.now() + 30 * M;
+    const start = Date.now() - M;
     const e = mk(start, { endAt: start + 2 * H });
-    rsvp.join(e, { userId: 'host', displayName: 'H', source: 'host' });
     store.markReminder(e.id, 'hour');
+    store.markReminder(e.id, 'start');
     const { client, sent, deleted } = fakeClient();
     const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
     const t = new Timers(client, config, store, rsvp, ctx, hooks);
 
-    await t.tick(start - M);
-    expect(sent.filter((s) => s.channel === 'ev')).toEqual([]);
-
     await t.tick(start + M);
     await t.tick(start + 2 * M);
-    const live = sent.filter((s) => s.channel === 'ev');
-    expect(live).toHaveLength(1);
-    expect(live[0].content).toContain('### 🟢 Happening now: Jazz Night');
-    expect(live[0].users).toBeUndefined();
+    expect(sent).toHaveLength(1);
+    expect(sent[0].channel).toBe('rem');
+    expect(sent[0].content).toContain('### 🟢 Happening now: Jazz Night');
+    expect(sent[0].users).toBeUndefined();
     const row = rsvp.getEvent(e.id)!;
-    expect(row.liveMessageId).toBeTruthy();
-    expect(hooks.afterChange).toHaveBeenCalled();
-    expect(isLive(row, start + M)).toBe(true);
+    expect(isLive(row)).toBe(true);
+    expect(hooks.afterChange).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(boardPages(ctx, [row]).map((p) => p.toJSON()))).not.toContain('Happening now');
+    // #event-management still says so, next to its End button.
     expect(eventLines(ctx, row, { live: true })).toContain('🟢 **Happening now**');
 
     await t.tick(start + 2 * H + M);
-    expect(deleted).toEqual([`ev/${row.liveMessageId}`, `rem/${row.liveReminderMessageId}`]);
-    expect(rsvp.getEvent(e.id)!.liveMessageId).toBeNull();
+    expect(deleted).toEqual([`rem/${row.liveReminderMessageId}`]);
     expect(rsvp.getEvent(e.id)!.liveReminderMessageId).toBeNull();
+    expect(hooks.afterChange).toHaveBeenCalledTimes(2);
   });
 
   it('a cancelled live event loses its "happening now" message', async () => {
     const { store, rsvp, ctx, mk } = setup();
-    const start = Date.now() - 10 * M;
-    const e = mk(start);
+    const e = mk(Date.now() - H);
     store.markReminder(e.id, 'hour');
     store.markReminder(e.id, 'start');
     const { client, deleted } = fakeClient();
@@ -196,24 +193,26 @@ describe('Timers', () => {
     await t.tick();
     store.setStatus(e.id, 'cancelled');
     await t.tick();
-    expect(deleted.map((d) => d.split('/')[0])).toEqual(['ev', 'rem']);
+    expect(deleted.map((d) => d.split('/')[0])).toEqual(['rem']);
   });
 
-  it('an event already live with only the #events card gets the #event-reminders one, without a late ping', async () => {
+  it('takes down a card an older version left in #events, and keeps the #event-reminders one', async () => {
     const { store, rsvp, ctx, mk } = setup();
     const e = mk(Date.now() - H);
     store.markReminder(e.id, 'hour');
     store.markReminder(e.id, 'start');
-    store.setLive(e.id, { liveAnnounced: true, liveMessageId: 'old' });
-    const { client, sent } = fakeClient();
+    store.setLive(e.id, { liveMessageId: 'old', liveReminderAnnounced: true, liveReminderMessageId: 'keep' });
+    const { client, sent, deleted } = fakeClient();
     const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
     const t = new Timers(client, config, store, rsvp, ctx, hooks);
     await t.tick();
     await t.tick();
-    expect(sent.map((s) => [s.channel, s.users])).toEqual([['rem', undefined]]);
+    expect(deleted).toEqual(['ev/old']);
+    expect(sent).toEqual([]);
+    expect(rsvp.getEvent(e.id)).toMatchObject({ liveMessageId: null, liveReminderMessageId: 'keep' });
   });
 
-  it('cards link to the forum post, and ones already up get the link when the post is linked later', async () => {
+  it('the card links to the forum post, and one already up gets the link when the post is linked later', async () => {
     const { store, rsvp, ctx, mk } = setup();
     const e = mk(Date.now() - H);
     store.markReminder(e.id, 'hour');
@@ -223,34 +222,34 @@ describe('Timers', () => {
     const t = new Timers(client, config, store, rsvp, ctx, hooks);
     await t.tick();
     await t.tick();
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(1);
     expect(edited).toEqual([]);
 
     store.setForumThread(e.id, '55');
     await t.tick();
     await t.tick();
-    const row = rsvp.getEvent(e.id)!;
-    expect(edited.map((m) => m.id)).toEqual([`ev/${row.liveMessageId}`, `rem/${row.liveReminderMessageId}`]);
-    expect(edited.every((m) => m.content.includes('💬 <#55>'))).toBe(true);
+    expect(edited.map((m) => m.id)).toEqual([`rem/${rsvp.getEvent(e.id)!.liveReminderMessageId}`]);
+    expect(edited[0].content).toContain('💬 <#55>');
 
-    // After a restart the bot doesn't know what the cards show, so it redraws them once.
+    // After a restart the bot doesn't know what the card shows, so it redraws it once.
     edited.length = 0;
     await new Timers(client, config, store, rsvp, ctx, hooks).tick();
-    expect(edited).toHaveLength(2);
-    expect(sent).toHaveLength(2);
+    expect(edited).toHaveLength(1);
+    expect(sent).toHaveLength(1);
   });
 
-  it('changing the time mid-event replaces both cards instead of leaving old ones behind', async () => {
+  it('changing the time mid-event replaces the card instead of leaving the old one behind', async () => {
     const { store, rsvp, ctx, mk } = setup();
     const e = mk(Date.now() - H);
     store.markReminder(e.id, 'hour');
     store.markReminder(e.id, 'start');
-    store.setLive(e.id, { liveMessageId: 'a', liveReminderMessageId: 'b' });
+    store.setLive(e.id, { liveReminderMessageId: 'b' });
     const { client, sent, deleted } = fakeClient();
     const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
-    await new Timers(client, config, store, rsvp, ctx, hooks).tick();
-    expect(deleted).toEqual(['ev/a', 'rem/b']);
-    expect(sent).toHaveLength(2);
+    const t = new Timers(client, config, store, rsvp, ctx, hooks);
+    await t.tick();
+    expect(deleted).toEqual(['rem/b']);
+    expect(sent).toHaveLength(1);
   });
 
   it('finishes a one-off event with a past-events line', async () => {
