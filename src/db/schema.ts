@@ -15,6 +15,8 @@ export const events = sqliteTable(
     title: text('title').notNull(),
     description: text('description').notNull().default(''),
     location: text('location').notNull().default(''),
+    /** Discord's hash of the event's cover image (see `photoUrl` in src/events/photo.ts). Null = no photo. */
+    imageHash: text('image_hash'),
     /** Epoch milliseconds (UTC). */
     startAt: integer('start_at').notNull(),
     endAt: integer('end_at'),

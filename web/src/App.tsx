@@ -20,6 +20,10 @@ function usePath(): [string, (to: string) => void] {
   return [path, go];
 }
 
+/** Sign-in link that comes back to the page someone was opening (e.g. from a button in Discord). */
+const signInUrl = () =>
+  location.pathname === '/' ? '/auth/login' : `/auth/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+
 export function App() {
   const [path, go] = usePath();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
@@ -97,7 +101,7 @@ function SignIn() {
         <p className="muted">See what’s coming up and manage the events you host. Mods can manage all of them.</p>
         {reason === 'not-a-member' && <p className="error">You need to be in the server to sign in.</p>}
         {reason === 'failed' && <p className="error">Sign in didn’t work. Try again.</p>}
-        <a className="button primary big" href="/auth/login">
+        <a className="button primary big" href={signInUrl()}>
           Sign in with Discord
         </a>
       </div>

@@ -5,6 +5,7 @@ import { isLive, type EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import type { SheetsApi } from '../google/sheets.js';
 import { potluckItems } from '../events/potluck.js';
+import { PHOTO_MAX_BYTES, photoType } from '../events/photo.js';
 import { log } from '../util/log.js';
 import { boardDate, shortDate } from '../util/time.js';
 import { DEFAULT_LENGTH_HOURS } from '../util/parseWhen.js';
@@ -45,6 +46,8 @@ export interface Bridge {
   send(channelId: string, payload: MessageCreateOptions): Promise<string | void>;
   /** Makes a real Discord scheduled event (external, with a place) and imports it with `hostId` as host. */
   createDiscordEvent(input: NewDiscordEvent, hostId: string, cap: number | null): Promise<EventRow>;
+  /** Sets the Discord event's cover image (a data: URI), or takes it off (null). Resolves its new hash. */
+  setDiscordImage(event: EventRow, image: string | null): Promise<string | null>;
   /** Marks the Discord event as ended (starting it first if needed). Discord's update then archives it. */
   endDiscordEvent(event: EventRow): Promise<void>;
   /** Pin or unpin a message. Throws if it can't. */
@@ -230,6 +233,29 @@ export class EventActions {
       throw new UserError('Discord wouldn’t end the event (the bot needs Manage Events).');
     }
     this.store.log(e.id, 'ended the event', via, actorId);
+  }
+
+  /** The event's photo = the Discord event's cover image. null takes it off. */
+  async setPhoto(e: EventRow, data: Buffer | null, actorId: string, via: Via): Promise<EventRow> {
+    if (e.status !== 'scheduled' && e.status !== 'active') throw new UserError('This event is over, so its photo can’t change.');
+    let image: string | null = null;
+    if (data) {
+      if (data.length > PHOTO_MAX_BYTES) throw new UserError('That photo is too big. It can be 8 MB at most.');
+      const type = photoType(data);
+      if (!type) throw new UserError('Discord only takes JPG, PNG or GIF photos. A screenshot of the photo works too.');
+      image = `data:${type};base64,${data.toString('base64')}`;
+    }
+    let hash: string | null;
+    try {
+      hash = await this.bridge.setDiscordImage(e, image);
+    } catch (err) {
+      log.warn(`Couldn't change the photo of Discord event #${e.id}`, err);
+      throw new UserError('Nothing was changed: Discord refused the photo. Try another one, or check the bot has Manage Events.');
+    }
+    const row = this.store.setImage(e.id, hash);
+    this.store.log(e.id, data ? (e.imageHash ? 'changed the photo' : 'added a photo') : 'removed the photo', via, actorId);
+    await this.bridge.afterChange(row);
+    return row;
   }
 
   async setSignups(e: EventRow, open: boolean, actorId: string, via: Via): Promise<EventRow> {

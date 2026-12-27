@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
 import type { Config } from '../config.js';
 import type { EventRow } from '../db/schema.js';
+import { photoUrl } from '../events/photo.js';
 import { cleanAbout } from '../events/about.js';
 import { monthRange, occurrencesIn } from '../events/calendar.js';
 import type { EventStore } from '../events/store.js';
@@ -126,8 +127,10 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
 
   // ------------------------------------------------------------ auth
 
-  app.get('/auth/login', async (_req, reply) => {
+  app.get('/auth/login', async (req: FastifyRequest<{ Querystring: { next?: string } }>, reply) => {
     const state = randomState();
+    // Where to go after signing in (someone who followed a link from Discord). Kept in a cookie, checked again on use.
+    reply.setCookie('je_next', nextPage(req.query.next), { path: '/auth', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
     reply.setCookie('je_oauth_state', state, { path: '/auth', httpOnly: true, sameSite: 'lax', secure, maxAge: 600 });
     const url = new URL('https://discord.com/oauth2/authorize');
     url.search = new URLSearchParams({
@@ -154,6 +157,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     const member = await directory.member(userId).catch(() => null);
     if (!member) return reply.redirect('/?login=not-a-member');
     reply.clearCookie('je_oauth_state', { path: '/auth' });
+    reply.clearCookie('je_next', { path: '/auth' });
     reply.setCookie(SESSION_COOKIE, makeSession(web.sessionSecret, userId), {
       path: '/',
       httpOnly: true,
@@ -161,7 +165,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       secure,
       maxAge: SESSION_DAYS * 86_400,
     });
-    return reply.redirect('/events');
+    return reply.redirect(nextPage(req.cookies.je_next));
   });
 
   app.post('/auth/logout', async (_req, reply) => {
@@ -251,6 +255,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         description: e.description,
         about: cleanAbout(e.description),
         location: e.location,
+        photoUrl: photoUrl(e),
         startAt: e.startAt,
         endAt: e.endAt,
         when: e.endAt
@@ -318,10 +323,12 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
   });
 
   // Calendar: every signed-in member sees every event (they're public in Discord anyway).
-  app.get('/api/calendar', async (req: FastifyRequest<{ Querystring: { month?: string } }>, reply) => {
+  app.get('/api/calendar', async (req: FastifyRequest<{ Querystring: { month?: string; event?: string } }>, reply) => {
     const me = requireMember(req, reply);
     if (!me) return;
-    const month = req.query.month ?? DateTime.now().setZone(tz).toFormat('yyyy-MM');
+    // ?event= opens the month that event is in (links from Discord).
+    const wanted = req.query.event ? rsvp.getEvent(Number(req.query.event)) : undefined;
+    const month = req.query.month ?? DateTime.fromMillis(wanted?.startAt ?? Date.now(), { zone: tz }).toFormat('yyyy-MM');
     const range = monthRange(month, tz);
     if (!range) throw new UserError('Month should look like 2026-12.');
     const occurrences = occurrencesIn(store.forCalendar(range.from, range.to), range.from, range.to, tz, store.allSkips());
@@ -349,6 +356,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
           title: e.title,
           description: cleanAbout(e.description),
           location: e.location,
+          photoUrl: photoUrl(e),
           startAt,
           endAt,
           projected,
@@ -540,6 +548,22 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError('Pick a date.');
     const row = await actions.skipDate(ok.e, date, req.body?.skip !== false, ok.me.id, 'web');
     return detail(row, ok.me);
+  });
+
+  // The event's photo (Discord's cover image): one uploaded file, or DELETE to take it off.
+  app.post('/api/events/:id/photo', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    const file = req.isMultipart() ? await req.file() : undefined;
+    if (!file) throw new UserError('Pick a photo.');
+    const data = await file.toBuffer();
+    return detail(await actions.setPhoto(ok.e, data, ok.me.id, 'web'), ok.me);
+  });
+
+  app.delete('/api/events/:id/photo', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    return detail(await actions.setPhoto(ok.e, null, ok.me.id, 'web'), ok.me);
   });
 
   /** Role gate: everyone can sign up (empty list) or only people with one of these roles. */
@@ -739,6 +763,11 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
   }
 
   return app;
+}
+
+/** Only our own pages, so a crafted sign-in link can't send people to another site. */
+function nextPage(v: unknown): string {
+  return typeof v === 'string' && /^\/(events(\/\d+)?|calendar)(\?[\w=&-]*)?$/.test(v) ? v : '/events';
 }
 
 function audience(v: unknown): Audience {

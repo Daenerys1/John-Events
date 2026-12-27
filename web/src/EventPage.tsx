@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, api, type Detail, type Person, type SendReport } from './api';
+import { shrinkPhoto } from './photo';
 import { StatusBadge } from './App';
 import { RichText } from './richText';
 
@@ -59,6 +60,7 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
 
       <div className="grid">
         <div className="col">
+          <Photo d={d} run={run} live={live} />
           <Details d={d} run={run} live={live} />
           {live && e.repeat && e.dates.length > 0 && <Dates d={d} run={run} />}
           <Roster d={d} run={run} />
@@ -83,6 +85,44 @@ function Section({ title, children, right }: { title: string; children: ReactNod
       </div>
       {children}
     </section>
+  );
+}
+
+// ------------------------------------------------------------------ photo
+
+/** The Discord event's cover image, also shown in the bot's posts. */
+function Photo({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
+  const e = d.event;
+  if (!live && !e.photoUrl) return null;
+  return (
+    <Section title="Photo">
+      {e.photoUrl && <img className="photo" src={e.photoUrl} alt="" />}
+      {live && (
+        <>
+          <p className="muted small">Shows on the Discord event, #events, #new-events and the event thread. Wide ones look best.</p>
+          <div className="row">
+            <label className="button">
+              📷 {e.photoUrl ? 'Change photo' : 'Add a photo'}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden-file"
+                onChange={(x) => {
+                  const file = x.target.files?.[0];
+                  x.target.value = ''; // so picking the same file again still counts
+                  if (file) void run(async () => api.setPhoto(e.id, await shrinkPhoto(file)), () => 'Photo saved. Discord shows it too.');
+                }}
+              />
+            </label>
+            {e.photoUrl && (
+              <button className="link" onClick={() => run(() => api.removePhoto(e.id), () => 'Photo removed.')}>
+                Remove
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </Section>
   );
 }
 

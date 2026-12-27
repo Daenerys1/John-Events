@@ -10,6 +10,8 @@ interface Want {
   typeName: string;
   perms: [bigint, string][];
   optional?: boolean;
+  /** Event photos go here as embeds. */
+  photos?: boolean;
 }
 
 /**
@@ -36,6 +38,7 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
       id: config.newEventsChannelId,
       type: ChannelType.GuildText,
       typeName: 'text channel',
+      photos: true,
       perms: [
         [P.ViewChannel, 'View Channel'],
         [P.SendMessages, 'Send Messages'],
@@ -48,6 +51,7 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
       id: config.forumChannelId,
       type: ChannelType.GuildForum,
       typeName: 'Forum channel',
+      photos: true,
       optional: true,
       perms: [
         [P.ViewChannel, 'View Channel'],
@@ -141,6 +145,9 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
       ok = false;
     } else {
       lines.push(`  ✅ ${w.label}: #${ch.name}`);
+    }
+    if (w.photos && !perms.has(P.EmbedLinks)) {
+      lines.push(`  ⚠️ ${w.label}: no Embed Links, so event photos won’t show there`);
     }
     if (w.type === ChannelType.GuildForum && !perms.has(P.ManageChannels)) {
       lines.push(

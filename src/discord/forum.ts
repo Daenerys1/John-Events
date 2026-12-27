@@ -13,7 +13,8 @@ import { log } from '../util/log.js';
 import { escapeMarkdown } from 'discord.js';
 import { shortDate } from '../util/time.js';
 import { OLD_POST_INTRO } from './text.js';
-import { forumButtons, forumStarter, forumThreadName, type RenderCtx } from './render.js';
+import { PHOTO_BASE } from '../events/photo.js';
+import { forumButtons, forumStarter, forumThreadName, photoEmbeds, type RenderCtx } from './render.js';
 
 export type ForumTagName = 'open' | 'full' | 'finished' | 'cancelled';
 const TAG_NAMES: ForumTagName[] = ['open', 'full', 'finished', 'cancelled'];
@@ -101,7 +102,12 @@ export class Forum {
     const tag = this.tags.get(forumTagFor(event, full));
     const thread = await forum.threads.create({
       name: forumThreadName(event, full, this.ctx.timezone),
-      message: { content: forumStarter(this.ctx, event), components: forumButtons(event, this.ctx), allowedMentions: { parse: [] } },
+      message: {
+        content: forumStarter(this.ctx, event),
+        embeds: photoEmbeds(event),
+        components: forumButtons(event, this.ctx),
+        allowedMentions: { parse: [] },
+      },
       appliedTags: tag ? [tag] : [],
     });
     const row = this.store.setForumThread(event.id, thread.id);
@@ -187,7 +193,7 @@ export class Forum {
         await this.syncOldPost(thread, fresh, components);
         return;
       }
-      if (starter) await this.redraw(thread, starter, forumStarter(this.ctx, fresh), components);
+      if (starter) await this.redraw(thread, starter, forumStarter(this.ctx, fresh), fresh, components);
     });
   }
 
@@ -202,21 +208,25 @@ export class Forum {
     const content = forumStarter(this.ctx, event, OLD_POST_INTRO);
     if (event.forumRosterMessageId) {
       const msg = await thread.messages.fetch(event.forumRosterMessageId).catch(() => null);
-      if (msg) await this.redraw(thread, msg, content, components);
+      if (msg) await this.redraw(thread, msg, content, event, components);
       return;
     }
     if (event.status !== 'scheduled' || event.startAt <= Date.now()) return;
     if (thread.archived) await thread.setArchived(false);
-    const msg = await thread.send({ content, components, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressNotifications });
+    const msg = await thread.send({ content, embeds: photoEmbeds(event), components, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressNotifications });
     this.store.setForumRoster(event.id, msg.id);
     await msg.pin().catch((e) => log.warn(`Couldn't pin the roster in forum post ${thread.id} (bot needs Pin Messages)`, e));
     log.info(`Posted the roster in the old forum post for "${event.title}"`);
   }
 
-  private async redraw(thread: ThreadChannel, msg: Message, content: string, components: ReturnType<typeof forumButtons>) {
-    if (msg.content === content && msg.components.length === components.length) return;
+  private async redraw(thread: ThreadChannel, msg: Message, content: string, event: EventRow, components: ReturnType<typeof forumButtons>) {
+    const embeds = photoEmbeds(event);
+    // Discord adds embeds of its own for links in the text, so only look for our photo.
+    const photo = embeds[0]?.data.image?.url;
+    const shown = (msg.embeds ?? []).map((e) => e.data.image?.url).find((u) => u?.startsWith(PHOTO_BASE));
+    if (msg.content === content && shown === photo && buttonLabels(msg.components) === buttonLabels(components)) return;
     if (thread.archived) await thread.setArchived(false); // messages in an archived post can't be edited
-    await msg.edit({ content, components, allowedMentions: { parse: [] } });
+    await msg.edit({ content, embeds, components, allowedMentions: { parse: [] } });
   }
 
   private enqueue(eventId: number, job: () => Promise<void>) {
@@ -257,6 +267,12 @@ export class Forum {
       return null; // deleted by someone
     }
   }
+}
+
+/** What the rows of buttons and menus say, to spot a post drawn by an older version of the bot. */
+function buttonLabels(rows: readonly unknown[]): string {
+  const plain = JSON.parse(JSON.stringify(rows)) as { components?: { label?: string; placeholder?: string }[] }[];
+  return JSON.stringify(plain.map((r) => (r.components ?? []).map((c) => c.label ?? c.placeholder ?? '')));
 }
 
 function findTag(tags: GuildForumTag[], name: string) {

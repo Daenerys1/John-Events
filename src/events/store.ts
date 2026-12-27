@@ -13,6 +13,8 @@ export interface ScheduledEventInfo {
   title: string;
   description: string;
   location: string;
+  /** Cover image. undefined = not known, keep ours. */
+  imageHash?: string | null;
   startAt: number;
   endAt: number | null;
   hostId: string;
@@ -116,6 +118,7 @@ export class EventStore {
         title: info.title,
         description: info.description,
         location: info.location,
+        imageHash: info.imageHash === undefined ? existing.imageHash : info.imageHash,
         startAt: info.startAt,
         endAt: info.endAt,
         status,
@@ -135,6 +138,10 @@ export class EventStore {
 
   setHost(id: number, hostId: string): EventRow {
     return this.db.update(events).set({ hostId }).where(eq(events.id, id)).returning().get();
+  }
+
+  setImage(id: number, imageHash: string | null): EventRow {
+    return this.db.update(events).set({ imageHash }).where(eq(events.id, id)).returning().get();
   }
 
   setSignupsOpen(id: number, open: boolean): EventRow {
