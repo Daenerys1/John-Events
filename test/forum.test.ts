@@ -179,11 +179,12 @@ describe('old bot’s posts', () => {
     const s = await setup();
     await s.sync();
     const m = s.old.sent[0];
-    expect(m.content).toMatch(/^👋 .*New event bot[^]*\*\*Going\*\*\n<@h>/);
+    expect(m.content).toMatch(/^👋 .*new bot, same event![^]*\*\*Going\*\*\n<@h>/);
     expect(m.content).not.toContain('Bring a gift');
     expect(m.allowedMentions).toEqual({ parse: [] });
     expect(m.flags).toBe(MessageFlags.SuppressNotifications);
     expect(JSON.stringify(m.components.map((r: any) => r.toJSON()))).toContain(`rsvp:join:${s.event().id}`);
+    expect(JSON.stringify(m.components.map((r: any) => r.toJSON()))).toContain('Add to Google Calendar');
     expect(m.pin).toHaveBeenCalledOnce();
 
     s.rsvp.join(s.event(), { userId: 'new', displayName: 'new', source: 'button' });

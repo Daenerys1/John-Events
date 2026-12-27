@@ -52,7 +52,7 @@ export const CALENDAR_HINT = '📅 Want it in your calendar? Tap a button below.
 /** Under the Join confirmation when the event has roles to pick (Players / Audience…). */
 export const ROLE_HINT = 'Pick your role below. You can also pick or change it later in the event thread.';
 
-/** Top of the pinned roster in posts made by the old event bot. */
+/** Top of the pinned roster in posts made by the old event bot. Lowercase and missing apostrophes on purpose (user's style). */
 export const OLD_POST_INTRO =
-  "👋 **New event bot, same event!** The old bot is retired, so its buttons above don't work anymore. Your signup was moved over. " +
-  "Use the buttons here to join, leave or check who's going.";
+  '👋 **new bot, same event!** the old bot is dead 💀 so its buttons up top dont work anymore. your signup got moved over so youre good. ' +
+  'use the buttons here to join, leave or see whos going';
