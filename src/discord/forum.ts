@@ -9,6 +9,7 @@ import type { EventRow } from '../db/schema.js';
 import type { EventStore } from '../events/store.js';
 import { log } from '../util/log.js';
 import { escapeMarkdown } from 'discord.js';
+import { shortDate } from '../util/time.js';
 import { forumButtons, forumStarter, forumThreadName, type RenderCtx } from './render.js';
 
 export type ForumTagName = 'open' | 'full' | 'finished' | 'cancelled';
@@ -19,6 +20,29 @@ export function forumTagFor(event: EventRow, full: boolean): ForumTagName {
   if (event.status === 'cancelled') return 'cancelled';
   if (event.status === 'finished') return 'finished';
   return full ? 'full' : 'open';
+}
+
+/** Same post name, ignoring "[Full]", "[7/15]", case and look-alike characters. */
+function nameKey(name: string): string {
+  return name
+    .normalize('NFKC')
+    .replace(/\uFE0F/g, '')
+    .replace(/^\s*\[full\]\s*/i, '')
+    .replace(/\s*\[\d+\/\d+\]\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Which existing post belongs to this event, going by its name: "Title — 1/15 6pm", or failing that (its date moved)
+ * the only post with that title. Null when nothing or more than one fits.
+ */
+export function findPost<T extends { name: string }>(event: EventRow, posts: T[], timezone: string): T | null {
+  const title = nameKey(event.title);
+  const exact = posts.filter((p) => nameKey(p.name) === `${title} — ${shortDate(event.startAt, timezone)}`);
+  const hits = exact.length ? exact : posts.filter((p) => nameKey(p.name).replace(/ — \d+\/\d+ [\d:]+[ap]m$/, '') === title);
+  return hits.length === 1 ? hits[0] : null;
 }
 
 /**
@@ -82,6 +106,32 @@ export class Forum {
     for (const r of this.ctx.rsvp.roster(row).going) await this.addMember(thread, r.userId);
     log.info(`Opened forum post for "${event.title}"`);
     return row;
+  }
+
+  /**
+   * Ties events that came from the old event bot to the posts it made for them, found by name. Adds nobody and posts
+   * nothing. From then on they're used like our own posts (link, name, tag, people), except the first message, which
+   * belongs to the old bot and can't be edited.
+   */
+  async adoptOldPosts(rows: EventRow[]) {
+    if (!this.channelId || rows.length === 0) return;
+    const forum = await this.forum();
+    const active = await forum.threads.fetchActive();
+    const archived = await forum.threads.fetchArchived({ limit: 100 });
+    const used = new Set(this.store.open().map((e) => e.forumThreadId));
+    const bots = new Map<string, boolean>();
+    const posts: ThreadChannel[] = [];
+    for (const t of new Map([...archived.threads, ...active.threads]).values()) {
+      if (!t.ownerId || t.ownerId === this.client.user?.id || used.has(t.id)) continue;
+      // Members can make posts here too: only a bot's count.
+      if (!bots.has(t.ownerId)) bots.set(t.ownerId, await this.client.users.fetch(t.ownerId).then((u) => u.bot, () => false));
+      if (bots.get(t.ownerId)) posts.push(t);
+    }
+    for (const row of rows) {
+      const post = findPost(row, posts, this.ctx.timezone);
+      if (post) this.store.setForumThread(row.id, post.id);
+      log.info(post ? `Linked "${row.title}" to its old forum post` : `No old forum post found for "${row.title}"`);
+    }
   }
 
   /** Adds people to the event's post (Going only, never Maybe). Safe to repeat. */

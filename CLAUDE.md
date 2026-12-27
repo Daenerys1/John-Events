@@ -249,6 +249,10 @@ the old #event-management list, resolved by lining up both Going lists, else lef
 Sends nothing; Interested people not on the old list go to `opt_outs`; due reminders are marked sent. An event is
 imported once (its Log says so); `--again` redoes it and overwrites signups made since.
 
+Startup sync ties those events to the old bot's forum posts by name (`Forum.adoptOldPosts`, only `quiet_import` events
+without a post), so 💬 links, renames, tags and adding/removing people work there. It adds nobody when linking, and the
+first message stays the old bot's (we can't edit it, and its buttons are dead).
+
 ## Code map
 
 - `src/index.ts` entry. `src/config.ts` env. `src/db/backup.ts` daily backups. `deploy/windows/` hosting scripts.
