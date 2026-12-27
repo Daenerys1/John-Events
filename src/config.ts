@@ -44,6 +44,8 @@ export interface Config {
     clientSecret: string;
     refreshToken: string;
   };
+  /** Discord user ID of the one person who can reply as the bot. Empty = whoever owns the bot's Discord application. */
+  ownerId?: string;
   timezone: string;
   databasePath: string;
 }
@@ -62,6 +64,7 @@ export function loadConfig(): Config {
     web: webConfig(),
     google: googleConfig(),
     modRoleIds: (process.env.MOD_ROLE_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    ownerId: process.env.OWNER_ID?.trim() || undefined,
     timezone: optional('TIMEZONE', 'America/Los_Angeles'),
     databasePath: optional('DATABASE_PATH', './data/events.sqlite'),
   };

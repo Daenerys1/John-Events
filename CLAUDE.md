@@ -91,6 +91,14 @@ mods can't (a rename got abused, Dec 21). Every rename, and every server-name ch
   the first person on the waitlist moves up and gets a DM: "Hey, a spot opened up! You're off the waitlist and in **{event}**."
 - Recurring (weekly, biweekly, monthly): after each occurrence every RSVP is cleared except the host.
 
+## Reply as the bot
+
+Right-click a message → Apps → **Reply as John Events** (`src/discord/replyAs.ts`, the bot's only command, registered per
+server at startup): pop-up for the text, posted as the bot in reply to that message. **One person only** (user, Dec 26):
+`OWNER_ID`, else the owner of the Discord application. Not mods, not admins; checked on the click and on send. Bots can't
+hide a command from everyone but one person, so it's hidden behind a permission the owner has and @everyone lacks: members
+don't see it, other mods may, and get a refusal. Pings only the person replied to. Each use is logged with a link.
+
 ## Settings website (v1: settings only)
 
 Discord OAuth login scoped to the one server, a My events list (admins see everything), and a settings page per event:
@@ -266,5 +274,5 @@ text.ts), except for events that already started.
 - `src/events/calendar.ts` month occurrences (incl. future repeats).
 - `src/web/` website API + session; `web/` React app (`npm run dev:web`, `npm run build:web`).
 - `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
-  `text.ts` user-facing wording, `actions.ts` shared event changes (panel + website), `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `checks.ts` startup checklist.
+  `text.ts` user-facing wording, `actions.ts` shared event changes (panel + website), `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `checks.ts` startup checklist, `replyAs.ts` Reply as John Events.
 - `npm test` (vitest), `npm run typecheck`, `npm run dev` (tsx watch).
