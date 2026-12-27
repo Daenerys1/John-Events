@@ -40,6 +40,8 @@ function setup() {
   vi.spyOn(b.panel, 'redraw').mockResolvedValue(undefined);
   vi.spyOn(b.panel, 'refresh').mockReturnValue(undefined);
   const channels = vi.spyOn(bot.client.channels, 'fetch').mockResolvedValue(null as never);
+  // Only reads the forum to link old posts (covered in forum.test.ts), so any channel use left is a post.
+  vi.spyOn(b.forum, 'adoptOldPosts').mockResolvedValue(undefined);
   const openPost = vi.spyOn(b.forum, 'create').mockImplementation(async (e: unknown) => e);
   const rsvp = new RsvpService(db);
   return { bot, b, rsvp, live, discordEvent, dms, board, channels, openPost };

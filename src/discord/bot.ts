@@ -739,6 +739,10 @@ export class EventBot {
     const live = await guild.scheduledEvents.fetch();
     log.info(`Startup sync: ${live.size} scheduled events on Discord${firstRun ? ' (first run, importing quietly)' : ''}`);
 
+    await this.forum
+      .adoptOldPosts(this.store.open().filter((e) => e.quietImport && !e.forumThreadId))
+      .catch((e) => log.error('Linking the old forum posts failed', e));
+
     for (const e of live.values()) {
       let row = this.rsvp.getEventByDiscordId(e.id);
       const isNew = !row;
