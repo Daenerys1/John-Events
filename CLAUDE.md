@@ -264,6 +264,10 @@ first message stays the old bot's (we can't edit it, and its buttons are dead), 
 buttons there, once, silently and pinned (`Forum.syncOldPost`, `forum_roster_message_id`, wording `OLD_POST_INTRO` in
 text.ts), except for events that already started.
 
+The old bot also left its own lines in the Discord descriptions ("— Sign up with **Interested** here…", role counts). The
+**website only** hides them (`cleanAbout` in `src/events/about.ts`; user, Dec 26) and shows its "Chat about it" line as a
+clickable **Event thread** (`web/src/richText.tsx`, which also links other addresses). Stored descriptions stay as they are.
+
 ## Code map
 
 - `src/index.ts` entry. `src/config.ts` env. `src/db/backup.ts` daily backups. `deploy/windows/` hosting scripts.
