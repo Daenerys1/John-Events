@@ -99,7 +99,7 @@ export function eventLines(
   const roster = ctx.rsvp.roster(event);
   const lines: string[] = [];
   if (opts.withTitle !== false) lines.push(`**${escapeMarkdown(event.title)}**${opts.titleSuffix ?? ''}`);
-  if (opts.live) lines.push(`🔴 **Happening now** · until ${discordTs(endsAt(event), 't')}`, '');
+  if (opts.live) lines.push(`🟢 **Happening now** · until ${discordTs(endsAt(event), 't')}`, '');
   lines.push(`🗓️ ${boardDate(event.startAt, ctx.timezone)}${opts.showRepeat ? repeatLabel(event.repeat) : ''}`);
   if (event.location) lines.push(`📍 ${event.location}`);
   if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
@@ -178,7 +178,7 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
  * No pings (the reminder messages do those). Deleted when it ends.
  */
 export function liveMessage(event: EventRow): ContainerBuilder {
-  const lines = [`### 🔴 Happening now: ${escapeMarkdown(event.title)}`, '', `🗓️ Until ${discordTs(endsAt(event), 't')}`];
+  const lines = [`### 🟢 Happening now: ${escapeMarkdown(event.title)}`, '', `🗓️ Until ${discordTs(endsAt(event), 't')}`];
   if (event.location) lines.push(`📍 ${event.location}`);
   if (event.forumThreadId) lines.push(`💬 <#${event.forumThreadId}>`);
   return new ContainerBuilder().setAccentColor(LIVE_RED).addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n')));

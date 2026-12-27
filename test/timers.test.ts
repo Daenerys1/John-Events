@@ -148,7 +148,7 @@ describe('Timers', () => {
     ]);
     // Then the "happening now" card, without pings.
     expect(rem).toHaveLength(3);
-    expect(rem[2].content).toContain('### 🔴 Happening now: Jazz Night');
+    expect(rem[2].content).toContain('### 🟢 Happening now: Jazz Night');
     expect(rem[2].users).toBeUndefined();
     expect(sent[0].users).toEqual(['host', 'a']);
   });
@@ -170,13 +170,13 @@ describe('Timers', () => {
     await t.tick(start + 2 * M);
     const live = sent.filter((s) => s.channel === 'ev');
     expect(live).toHaveLength(1);
-    expect(live[0].content).toContain('### 🔴 Happening now: Jazz Night');
+    expect(live[0].content).toContain('### 🟢 Happening now: Jazz Night');
     expect(live[0].users).toBeUndefined();
     const row = rsvp.getEvent(e.id)!;
     expect(row.liveMessageId).toBeTruthy();
     expect(hooks.afterChange).toHaveBeenCalled();
     expect(isLive(row, start + M)).toBe(true);
-    expect(eventLines(ctx, row, { live: true })).toContain('🔴 **Happening now**');
+    expect(eventLines(ctx, row, { live: true })).toContain('🟢 **Happening now**');
 
     await t.tick(start + 2 * H + M);
     expect(deleted).toEqual([`ev/${row.liveMessageId}`, `rem/${row.liveReminderMessageId}`]);
