@@ -70,7 +70,7 @@ h3 { font-size: 0.95rem; margin: 1rem 0 0.4rem; color: var(--muted); }
 .small { font-size: 0.85rem; }
 .right { text-align: right; }
 .nowrap { white-space: nowrap; }
-.pre { white-space: pre-wrap; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .error { color: var(--red); }
 .notice { color: var(--green); }
 .busy { opacity: 0.7; pointer-events: none; }

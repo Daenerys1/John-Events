@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, api, type Detail, type Person, type SendReport } from './api';
 import { StatusBadge } from './App';
+import { RichText } from './richText';
 
 type Run = <T>(fn: () => Promise<T>, done?: (r: T) => string | void) => Promise<void>;
 
@@ -49,7 +50,7 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
         {e.forumUrl && (
           <>
             {' '}
-            · <a href={e.forumUrl}>Forum post</a>
+            · <a href={e.forumUrl}>Event thread</a>
           </>
         )}
       </p>
@@ -233,7 +234,7 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
         <dt>Repeats</dt>
         <dd>{e.repeat ?? 'does not repeat'}</dd>
         <dt>About</dt>
-        <dd className="pre">{e.description || <span className="muted">nothing yet</span>}</dd>
+        <dd className="pre">{e.about ? <RichText text={e.about} threadUrl={e.forumUrl} /> : <span className="muted">nothing yet</span>}</dd>
       </dl>
     </Section>
   );

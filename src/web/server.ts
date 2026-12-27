@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DateTime } from 'luxon';
 import type { Config } from '../config.js';
 import type { EventRow } from '../db/schema.js';
+import { cleanAbout } from '../events/about.js';
 import { monthRange, occurrencesIn } from '../events/calendar.js';
 import type { EventStore } from '../events/store.js';
 import type { RsvpService } from '../rsvp/service.js';
@@ -248,6 +249,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         id: e.id,
         title: e.title,
         description: e.description,
+        about: cleanAbout(e.description),
         location: e.location,
         startAt: e.startAt,
         endAt: e.endAt,
@@ -345,7 +347,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
           id: e.id,
           key: `${e.id}-${startAt}`,
           title: e.title,
-          description: e.description,
+          description: cleanAbout(e.description),
           location: e.location,
           startAt,
           endAt,

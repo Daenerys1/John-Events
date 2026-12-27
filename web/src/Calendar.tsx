@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, type CalendarEvent, type CalendarMonth } from './api';
+import { RichText } from './richText';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -264,14 +265,14 @@ function EventPopup({ e, tz, close, go }: { e: CalendarEvent; tz: string; close:
             {e.mine && <div className="notice">You’re {e.mine === 'waitlist' ? 'on the waitlist' : e.mine === 'maybe' ? 'a maybe' : 'going'}.</div>}
           </div>
         )}
-        {e.description && <p className="pre muted small clamp">{e.description}</p>}
+        {e.description && <p className="pre muted small clamp"><RichText text={e.description} threadUrl={e.forumUrl} /></p>}
         <div className="row">
           <a className="button primary" href={e.discordUrl} target="_blank" rel="noreferrer">
             Open in Discord
           </a>
           {e.forumUrl && (
             <a className="button" href={e.forumUrl} target="_blank" rel="noreferrer">
-              Forum post
+              Event thread
             </a>
           )}
           {e.potluckUrl && (
