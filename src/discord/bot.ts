@@ -36,7 +36,7 @@ import { GoogleSheets } from '../google/sheets.js';
 import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit, type NewDiscordEvent } from './actions.js';
 import { localDate, nextKeptOccurrence, patternFromDiscord, repeatFromDiscord, type Pattern } from '../events/recurrence.js';
 import { parseSeries, type DiscordSeries, type RawScheduledEvent } from './series.js';
-import { boardPages, calendarRow, roleRow, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
+import { boardPages, calendarRow, roleRow, newEventsMessage, photoEmbeds, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
 import { CALENDAR_HINT, ROLE_HINT, buttonReply, interestedDm, promotedDm } from './text.js';
 import { eventIcsSig } from '../web/session.js';
 import { allowedRoles, orList, passesGate } from '../events/gate.js';
@@ -82,6 +82,7 @@ export class EventBot {
       timezone: config.timezone,
       guildId: config.guildId,
       icsUrl: web && site ? (e) => `${site}/ics/${e.id}/${eventIcsSig(web.sessionSecret, e.id)}.ics` : undefined,
+      websiteUrl: web && site ? site : undefined,
     };
     this.board = new PagedChannel(this.client, db, config.eventsChannelId, () => boardPages(this.ctx, this.store.upcoming()));
     this.forum = new Forum(this.client, this.store, this.ctx, config.forumChannelId);
@@ -142,6 +143,7 @@ export class EventBot {
         return [...ids];
       },
       createDiscordEvent: (input, hostId, cap) => this.createDiscordEvent(input, hostId, cap),
+      setDiscordImage: (e, image) => this.setDiscordImage(e, image),
       endDiscordEvent: (e) => this.endDiscordEvent(e),
       roleNames: (ids) => this.roleNames(ids),
       displayName: async (userId) => {
@@ -564,7 +566,7 @@ export class EventBot {
 
   private async postNewEvent(event: EventRow) {
     const channel = await this.textChannel(this.config.newEventsChannelId);
-    const msg = await channel.send({ content: newEventsMessage(this.ctx, event), allowedMentions: { parse: [] } });
+    const msg = await channel.send({ content: newEventsMessage(this.ctx, event), embeds: photoEmbeds(event), allowedMentions: { parse: [] } });
     this.store.setNewEventsMessage(event.id, msg.id);
   }
 
@@ -573,7 +575,7 @@ export class EventBot {
     try {
       const channel = await this.textChannel(this.config.newEventsChannelId);
       const msg = await channel.messages.fetch(event.newEventsMessageId);
-      await msg.edit({ content: newEventsMessage(this.ctx, event), allowedMentions: { parse: [] } });
+      await msg.edit({ content: newEventsMessage(this.ctx, event), embeds: photoEmbeds(event), allowedMentions: { parse: [] } });
     } catch (e) {
       log.warn(`Couldn't edit #new-events post for event #${event.id}`, e);
     }
@@ -747,6 +749,11 @@ export class EventBot {
     } finally {
       this.pendingCreates.delete(key);
     }
+  }
+
+  private async setDiscordImage(e: EventRow, image: string | null): Promise<string | null> {
+    const g = await this.guild();
+    return (await g.scheduledEvents.edit(e.discordEventId, { image })).image;
   }
 
   private async endDiscordEvent(e: EventRow) {
@@ -940,6 +947,7 @@ export function toInfo(e: GuildScheduledEvent): ScheduledEventInfo {
     title: e.name,
     description: e.description ?? '',
     location,
+    imageHash: e.image ?? null,
     startAt: e.scheduledStartTimestamp ?? Date.now(),
     endAt: e.scheduledEndTimestamp ?? null,
     hostId: e.creatorId ?? NO_HOST,

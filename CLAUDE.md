@@ -14,7 +14,7 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 - **Never commit secrets.** Token and IDs come from env vars; `.env.example` lists them.
 - Test in a test server before the main server.
 - Bot permissions needed: View Channels, Send Messages, Read Message History, Create Public Threads / Send in Threads,
-  Manage Threads (forum tags, rename), Manage Channels on #event-forum (only to create the four tags; or make them by hand), Pin Messages, Create Polls, Add Reactions, Create Events + Manage Events.
+  Manage Threads (forum tags, rename), Manage Channels on #event-forum (only to create the four tags; or make them by hand), Pin Messages, Create Polls, Add Reactions, Embed Links (event photos), Create Events + Manage Events.
 
 ## How it's triggered
 
@@ -45,7 +45,7 @@ With the website on: link buttons **🗓️ Calendar** (everyone) and **⚙️ S
 (Built with Components V2; 40 components per message, so 5 events per message, multiple messages if needed.)
 Nothing here says an event is happening now (user, Dec 26: #event-reminders is enough).
 
-**#new-events**: one plain message per new event, same lines as #events without buttons, edited live.
+**#new-events**: one plain message per new event, same lines as #events without buttons (plus a website line), edited live.
 
 **#event-forum** (forum channel): one post per event named `Title — 12/20 10am`; renamed `[Full] Title — …` when full.
 Tags: open, full, finished, cancelled. Going people are added to the thread; Maybe people are not.
@@ -88,6 +88,17 @@ permission) can rename someone (`name_overrides`, `EventActions.setName`): #even
 or "rename" in the website roster (`POST /api/events/:id/name`, admins see the real server name beside it). Hosts and
 mods can't (a rename got abused, Dec 21). Every rename, and every server-name change the bot notices, is in the event's Log. Reminders ping the real accounts.
 
+**Photos** (user, Dec 27; people's own photos, no AI banners): an event's photo *is* the Discord event's cover image, so a
+cover picked in Discord's event form shows up by itself (`image_hash` column, `photoUrl` in `src/events/photo.ts`, public
+links that don't expire; no files stored). Shown as an embed under the forum starter / pinned roster and #new-events
+(needs Embed Links there), a thumbnail on #events (a photo costs 2 more components, so pages are filled by component
+count), and on top of the Details card. Hosts and mods change it (`EventActions.setPhoto`, 8 MB, JPG/PNG/GIF) with
+📷 Add a photo under the "Made it" reply or in More…, or in the website's Photo card (which first shrinks it to a JPG).
+
+**Pointing people to the website** (same day; members didn't know it exists): "🌐 See it on the website" button in the forum
+post and line in #new-events → `/calendar?event=<id>`, which opens that event for any member, with Settings for its
+host and mods. New hosts get "More settings on the website" after Create an event. Signing in returns to the page that was opened.
+
 ## Waitlist and recurring
 
 - Cap reached → new joins go to the waitlist. When someone leaves Going (or switches to Maybe, or the cap rises),
@@ -125,7 +136,7 @@ Discord OAuth login scoped to the one server, a My events list (admins see every
   (service accounts have no Drive quota), linked and pinned in the event's forum thread. Honor system. v1 sends one
   general "bring something" reminder to everyone Going.
 
-Later (not v1): multi server, picture upload / AI banners, avatars, potluck per-person
+Later (not v1): multi server, AI banners, avatars, potluck per-person
 tracking and nudges, replies view, forum chat mirror.
 
 ## Stack

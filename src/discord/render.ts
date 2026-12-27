@@ -6,10 +6,15 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
+  EmbedBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  SectionBuilder,
   SeparatorBuilder,
   SeparatorSpacingSize,
   StringSelectMenuBuilder,
   TextDisplayBuilder,
+  ThumbnailBuilder,
   escapeMarkdown,
 } from 'discord.js';
 import type { EventRow } from '../db/schema.js';
@@ -17,6 +22,7 @@ import type { Roster, RsvpService } from '../rsvp/service.js';
 import { boardDate, discordTs, shortDate } from '../util/time.js';
 import { repeatLabel } from '../events/recurrence.js';
 import { endsAt } from '../events/store.js';
+import { photoUrl } from '../events/photo.js';
 import { categoryEmoji, type PotluckItem } from '../events/potluck.js';
 
 export const ACCENT = 0x5865f2;
@@ -34,6 +40,19 @@ export interface RenderCtx {
   guildId: string;
   /** https link to a single event's .ics (opens Apple Calendar's Add sheet). Only when the website is on. */
   icsUrl?: (event: EventRow) => string;
+  /** Only when the website is on. */
+  websiteUrl?: string;
+}
+
+/** The event on the website's calendar. Works for every member; hosts and mods get a Settings button there. */
+export function sitePage(websiteUrl: string, event: EventRow): string {
+  return `${websiteUrl}/calendar?event=${event.id}`;
+}
+
+/** The event's photo, for normal messages (shown under the text). Empty when it has none. */
+export function photoEmbeds(event: EventRow): EmbedBuilder[] {
+  const url = photoUrl(event);
+  return url ? [new EmbedBuilder().setColor(ACCENT).setImage(url)] : [];
 }
 
 /** "🔒 Only @Hikers or @Climbers can sign up" (role mentions render but never ping: allowedMentions is empty). */
@@ -130,9 +149,11 @@ export function rsvpButtons(eventId: number, withDetails: boolean) {
 
 /*
  * Components V2 limits: 40 components per message (nested ones count) and 4000 characters of text.
- * Each board entry costs 7 (text + row + 4 buttons + separator), so 5 entries per message.
+ * Each board entry costs 7 (text + row + 4 buttons + separator), so 5 entries per message. A photo adds 2 (a section
+ * around the text, and the thumbnail), so a page with photos can hold 4.
  */
 const MAX_EVENTS_PER_PAGE = 5;
+const MAX_COMPONENTS = 40;
 const LIVE_GREEN = 0x57f287;
 const MAX_TEXT_PER_PAGE = 3800;
 
@@ -154,20 +175,38 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
   let current: ContainerBuilder | null = null;
   let count = 0;
   let chars = 0;
+  let components = 0;
   for (const event of upcoming) {
     let text = eventLines(ctx, event);
     if (text.length > MAX_TEXT_PER_PAGE) text = text.slice(0, MAX_TEXT_PER_PAGE - 1) + '…';
-    if (!current || count >= MAX_EVENTS_PER_PAGE || chars + text.length > MAX_TEXT_PER_PAGE) {
+    const photo = photoUrl(event, 512);
+    const cost = photo ? 8 : 6;
+    if (
+      !current ||
+      count >= MAX_EVENTS_PER_PAGE ||
+      chars + text.length > MAX_TEXT_PER_PAGE ||
+      components + 1 + cost > MAX_COMPONENTS
+    ) {
       current = new ContainerBuilder().setAccentColor(ACCENT);
       pages.push(current);
       count = 0;
       chars = 0;
+      components = 1; // the container
     } else {
+      components++;
       current.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
     }
-    current.addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+    const body = new TextDisplayBuilder().setContent(text);
+    if (photo) {
+      current.addSectionComponents(
+        new SectionBuilder().addTextDisplayComponents(body).setThumbnailAccessory(new ThumbnailBuilder().setURL(photo)),
+      );
+    } else {
+      current.addTextDisplayComponents(body);
+    }
     current.addActionRowComponents(rsvpButtons(event.id, true));
     count++;
+    components += cost;
     chars += text.length;
   }
   return pages;
@@ -184,12 +223,13 @@ export function liveMessage(event: EventRow): ContainerBuilder {
   return new ContainerBuilder().setAccentColor(LIVE_GREEN).addTextDisplayComponents(new TextDisplayBuilder().setContent(lines.join('\n')));
 }
 
-/** Plain #new-events post (no buttons), edited live as RSVPs change. */
+/** Plain #new-events post (no buttons), edited live as RSVPs change. Its photo goes along as `photoEmbeds`. */
 export function newEventsMessage(ctx: RenderCtx, event: EventRow): string {
   if (event.status === 'cancelled') {
     return `~~**${escapeMarkdown(event.title)}**~~ — cancelled\n🗓️ ~~${boardDate(event.startAt, ctx.timezone)}~~`;
   }
-  return eventLines(ctx, event).slice(0, 2000);
+  const site = ctx.websiteUrl ? `\n🌐 [See it on the website](<${sitePage(ctx.websiteUrl, event)}>)` : '';
+  return eventLines(ctx, event).slice(0, 2000 - site.length) + site;
 }
 
 /**
@@ -218,8 +258,10 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
     body.push('', `**Waitlist — ${roster.waitlist.length}**`, names(ctx, event, roster.waitlist));
   }
 
-  const card = new ContainerBuilder()
-    .setAccentColor(ACCENT)
+  const card = new ContainerBuilder().setAccentColor(ACCENT);
+  const photo = photoUrl(event);
+  if (photo) card.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(photo)));
+  card
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(head.join('\n').slice(0, 1900)))
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(body.join('\n').slice(0, 1500)))
     .addActionRowComponents(rsvpButtons(event.id, false));
@@ -422,10 +464,16 @@ export function potluckLines(ctx: RenderCtx, event: EventRow, roster: Roster, ma
 
 /**
  * Join / Leave / Edit under the thread's first message (Edit = the #event-management form; host and mods only),
- * then Add to Google Calendar / Add to Apple Calendar on a second row.
+ * then Add to Google Calendar / Add to Apple Calendar / See it on the website on a second row.
  */
 export function forumButtons(event: EventRow, ctx?: RenderCtx) {
   if (event.status !== 'scheduled' && event.status !== 'active') return [];
+  const links = ctx ? calendarButtons(ctx, event) : [];
+  if (ctx?.websiteUrl) {
+    links.push(
+      new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('See it on the website').setEmoji('🌐').setURL(sitePage(ctx.websiteUrl, event)),
+    );
+  }
   return [
     new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder().setCustomId(customId('join', event.id)).setLabel('Join').setStyle(ButtonStyle.Primary),
@@ -433,7 +481,7 @@ export function forumButtons(event: EventRow, ctx?: RenderCtx) {
       new ButtonBuilder().setCustomId(`mgmt:edit:${event.id}`).setLabel('Edit').setStyle(ButtonStyle.Secondary),
     ),
     ...(ctx ? roleRow(ctx, event) : []),
-    ...(ctx ? calendarRow(ctx, event) : []),
+    ...(links.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(links)] : []),
   ];
 }
 

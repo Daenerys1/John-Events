@@ -27,6 +27,7 @@ export interface CalendarEvent {
   title: string;
   description: string;
   location: string;
+  photoUrl: string | null;
   startAt: number;
   endAt: number | null;
   projected: boolean;
@@ -70,6 +71,7 @@ export interface Detail {
     /** The description without the old bot's signup lines, for showing. */
     about: string;
     location: string;
+    photoUrl: string | null;
     startAt: number;
     endAt: number | null;
     when: string;
@@ -140,13 +142,20 @@ export const api = {
   me: () => call<Me>('GET', '/api/me'),
   logout: () => call('POST', '/auth/logout'),
   events: (past = false) => call<EventSummary[]>('GET', `/api/events${past ? '?past=1' : ''}`),
-  calendar: (month?: string) => call<CalendarMonth>('GET', `/api/calendar${month ? `?month=${month}` : ''}`),
+  calendar: (month?: string, eventId?: number) =>
+    call<CalendarMonth>('GET', `/api/calendar${month ? `?month=${month}` : eventId ? `?event=${eventId}` : ''}`),
   event: (id: number) => call<Detail>('GET', `/api/events/${id}`),
   edit: (id: number, body: { title: string; description: string; location: string; when: string; ends: string; cap: number | null; repeat: string | null }) =>
     call<Detail>('PATCH', `/api/events/${id}`, body),
   settings: (id: number, body: Partial<{ signupsOpen: boolean; notifyHost: boolean; rolesEnabled: boolean; potluckEnabled: boolean }>) =>
     call<Detail>('POST', `/api/events/${id}/settings`, body),
   skip: (id: number, date: string, skip: boolean) => call<Detail>('POST', `/api/events/${id}/skip`, { date, skip }),
+  setPhoto: (id: number, photo: Blob) => {
+    const form = new FormData();
+    form.set('photo', photo, 'photo');
+    return call<Detail>('POST', `/api/events/${id}/photo`, form);
+  },
+  removePhoto: (id: number) => call<Detail>('DELETE', `/api/events/${id}/photo`),
   roles: () => call<{ id: string; name: string; color: string | null }[]>('GET', '/api/roles'),
   gate: (id: number, roleIds: string[]) => call<Detail>('POST', `/api/events/${id}/gate`, { roleIds }),
   feeds: () => call<{ mine: string; all: string }>('GET', '/api/feeds'),

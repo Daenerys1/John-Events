@@ -3,6 +3,7 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
+  FileUploadBuilder,
   LabelBuilder,
   MessageFlags,
   ModalBuilder,
@@ -27,6 +28,7 @@ import type { Config } from '../config.js';
 import type { EventRow, RsvpRow } from '../db/schema.js';
 import { parseCap } from '../events/cap.js';
 import { MAX_ALLOWED_ROLES, allowedRoles, orList } from '../events/gate.js';
+import { PHOTO_MAX_BYTES } from '../events/photo.js';
 import { isLive, type EventStore } from '../events/store.js';
 import type { RsvpResult, RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
@@ -61,6 +63,9 @@ export type MgmtAction =
   | 'people-submit'
   | 'host'
   | 'host-submit'
+  | 'photo'
+  | 'photo-submit'
+  | 'photo-remove'
   | 'names'
   | 'names-submit';
 
@@ -97,6 +102,14 @@ function createRow(websiteUrl?: string, slot: 0 | 1 = 0) {
     );
   }
   return row;
+}
+
+function photoButton(e: EventRow) {
+  return new ButtonBuilder()
+    .setCustomId(mgmtId('photo', e.id))
+    .setLabel(e.imageHash ? 'Change photo' : 'Add a photo')
+    .setEmoji('📷')
+    .setStyle(ButtonStyle.Secondary);
 }
 
 export function repeatText(repeat: string | null): string {
@@ -285,6 +298,7 @@ export class Management {
                 { label: 'Monthly', value: 'monthly' },
               ),
           ),
+          this.afterCreateRow(row),
         ],
       });
     } catch (err) {
@@ -306,8 +320,19 @@ export class Management {
           (this.config.websiteUrl ? ', or use **Coming dates** on the event’s settings page' : '') +
           '. Everyone stays signed up, and you can bring a date back the same way.'
         : `Got it, ${b(e.title)} is a one-off. You can turn on Repeat later from #event-management.`,
-      components: [],
+      components: [this.afterCreateRow(e)],
     });
+  }
+
+  /** Under the "Made it" reply: add a photo, and the event's settings page (many hosts don't know there's a website). */
+  private afterCreateRow(e: EventRow) {
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(photoButton(e));
+    if (this.ctx.websiteUrl) {
+      row.addComponents(
+        new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('More settings on the website').setEmoji('🌐').setURL(`${this.ctx.websiteUrl}/events/${e.id}`),
+      );
+    }
+    return row;
   }
 
   private createModal() {
@@ -365,13 +390,15 @@ export class Management {
                 : []),
             ),
             // Its own row: the first one can already hold Discord's max of 5 buttons.
-            ...(mod
-              ? [
-                  new ActionRowBuilder<ButtonBuilder>().addComponents(
-                    new ButtonBuilder().setCustomId(mgmtId('host', e.id)).setLabel(e.hostId ? 'Change host' : 'Set host').setEmoji('👑').setStyle(ButtonStyle.Secondary),
-                  ),
-                ]
-              : []),
+            new ActionRowBuilder<ButtonBuilder>().addComponents(
+              photoButton(e),
+              ...(e.imageHash
+                ? [new ButtonBuilder().setCustomId(mgmtId('photo-remove', e.id)).setLabel('Remove photo').setStyle(ButtonStyle.Secondary)]
+                : []),
+              ...(mod
+                ? [new ButtonBuilder().setCustomId(mgmtId('host', e.id)).setLabel(e.hostId ? 'Change host' : 'Set host').setEmoji('👑').setStyle(ButtonStyle.Secondary)]
+                : []),
+            ),
           ],
           flags: MessageFlags.Ephemeral,
         });
@@ -383,6 +410,13 @@ export class Management {
         return i.showModal(this.gateModal(e));
       case 'host':
         return i.showModal(this.hostModal(e));
+      case 'photo':
+        return i.showModal(this.photoModal(e));
+      case 'photo-remove': {
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        await this.actions.setPhoto(e, null, i.user.id, 'discord');
+        return i.editReply(`Took the photo off ${b(e.title)}.`);
+      }
       case 'names':
         return i.showModal(this.namesModal(e));
       case 'skip':
@@ -523,6 +557,18 @@ export class Management {
       );
   }
 
+  private photoModal(e: EventRow) {
+    return new ModalBuilder()
+      .setCustomId(mgmtId('photo-submit', e.id))
+      .setTitle(e.imageHash ? 'Change the photo' : 'Add a photo')
+      .addLabelComponents(
+        new LabelBuilder()
+          .setLabel('Photo')
+          .setDescription('JPG, PNG or GIF, up to 8 MB. Wide ones look best.')
+          .setFileUploadComponent(new FileUploadBuilder().setCustomId('photo').setMaxValues(1).setFileTypes('.jpg', '.jpeg', '.png', '.gif')),
+      );
+  }
+
   private namesModal(e: EventRow) {
     return new ModalBuilder()
       .setCustomId(mgmtId('names-submit', e.id))
@@ -590,6 +636,15 @@ export class Management {
         const [user] = [...i.fields.getSelectedUsers('user', true).values()];
         await this.actions.setHost(e, user.id, i.user.id, 'discord');
         return i.editReply({ content: `<@${user.id}> is the host of ${b(e.title)} now.`, allowedMentions: { parse: [] } });
+      }
+      case 'photo-submit': {
+        await i.deferReply({ flags: MessageFlags.Ephemeral });
+        const file = i.fields.getUploadedFiles('photo', true).first()!;
+        if (file.size > PHOTO_MAX_BYTES) throw new UserError('That photo is too big. It can be 8 MB at most.');
+        const res = await fetch(file.url).catch(() => null);
+        if (!res?.ok) throw new UserError('Couldn’t get the photo from Discord. Try again.');
+        const row = await this.actions.setPhoto(e, Buffer.from(await res.arrayBuffer()), i.user.id, 'discord');
+        return i.editReply(`${b(row.title)} has its photo 📷 It’s on the Discord event and the bot’s posts now.`);
       }
       case 'names-submit': {
         const [user] = [...i.fields.getSelectedUsers('user', true).values()];
