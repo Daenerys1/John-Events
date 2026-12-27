@@ -20,11 +20,45 @@ export function repeatFromDiscord(rule: Pick<GuildScheduledEventRecurrenceRule, 
   }
 }
 
+/** The parts of a Discord recurrence rule that decide the dates. */
+type RuleDates = Pick<GuildScheduledEventRecurrenceRule, 'frequency' | 'interval'> & {
+  byWeekday?: readonly number[] | null;
+  byNWeekday?: readonly unknown[] | null;
+};
+
+/** A repeat setting plus what only Discord's own rules can say. */
+export interface Pattern {
+  repeat: Repeat;
+  /** Daily events limited to some weekdays ("every weekday"). Luxon numbers: 1 = Monday. */
+  weekdays?: number[];
+  /** Monthly on "the 2nd Friday" (taken from the start date) instead of on the same day of the month. */
+  nthWeekday?: boolean;
+}
+
+export function patternFromDiscord(rule: RuleDates | null): Pattern | null {
+  const repeat = repeatFromDiscord(rule);
+  if (!rule || !repeat) return null;
+  return {
+    repeat,
+    ...(repeat === 'daily' && rule.byWeekday?.length ? { weekdays: rule.byWeekday.map((d) => d + 1) } : {}),
+    ...(repeat === 'monthly' && rule.byNWeekday?.length ? { nthWeekday: true } : {}),
+  };
+}
+
+/** Same time of day, on the same "nth weekday" as `start`, `n` months later. Null if that month has no 5th one. */
+function nthWeekdayAfter(start: DateTime, n: number): DateTime | null {
+  const month = start.startOf('month').plus({ months: n });
+  const nth = Math.ceil(start.day / 7);
+  const day = 1 + ((start.weekday - month.weekday + 7) % 7) + (nth - 1) * 7;
+  return day > month.daysInMonth! ? null : start.set({ year: month.year, month: month.month, day });
+}
+
 /**
  * The next occurrence after `fromMs` that is still in the future, keeping the same local wall-clock time
  * (so 7pm stays 7pm across daylight saving changes).
  */
-export function nextOccurrence(fromMs: number, repeat: Repeat, zone: string, now = Date.now()): number {
+export function nextOccurrence(fromMs: number, pattern: Repeat | Pattern, zone: string, now = Date.now()): number {
+  const { repeat, weekdays, nthWeekday }: Pattern = typeof pattern === 'string' ? { repeat: pattern } : pattern;
   const step: Record<string, number> =
     repeat === 'daily'
       ? { days: 1 }
@@ -36,10 +70,12 @@ export function nextOccurrence(fromMs: number, repeat: Repeat, zone: string, now
             ? { months: 1 }
             : { years: 1 };
   const start = DateTime.fromMillis(fromMs, { zone });
-  let n = 1;
-  let next = start.plus(scale(step, n));
-  while (next.toMillis() <= now) next = start.plus(scale(step, ++n));
-  return next.toMillis();
+  for (let n = 1; ; n++) {
+    const next = nthWeekday ? nthWeekdayAfter(start, n) : start.plus(scale(step, n));
+    if (!next || next.toMillis() <= now) continue;
+    if (weekdays?.length && !weekdays.includes(next.weekday)) continue;
+    return next.toMillis();
+  }
 }
 
 function scale(step: Record<string, number>, n: number) {
@@ -62,7 +98,7 @@ export function atDate(date: string, timeOfMs: number, zone: string): number {
 }
 
 /** Like nextOccurrence, but jumps over skipped dates. */
-export function nextKeptOccurrence(fromMs: number, repeat: Repeat, zone: string, skips: Set<string>, now = Date.now()): number {
+export function nextKeptOccurrence(fromMs: number, repeat: Repeat | Pattern, zone: string, skips: Set<string>, now = Date.now()): number {
   let next = nextOccurrence(fromMs, repeat, zone, now);
   for (let i = 0; i < 400 && skips.has(localDate(next, zone)); i++) next = nextOccurrence(fromMs, repeat, zone, next);
   return next;
@@ -81,7 +117,7 @@ export interface UpcomingDate {
  */
 export function upcomingDates(
   startAt: number,
-  repeat: Repeat,
+  repeat: Repeat | Pattern,
   zone: string,
   skips: Set<string>,
   count = 8,

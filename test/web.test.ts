@@ -33,6 +33,8 @@ async function setup() {
     afterChange: vi.fn(async () => {}),
     handleResult: vi.fn(async () => {}),
     discordRecurs: vi.fn(async () => false),
+    discordSeries: vi.fn(async () => null),
+    setDiscordSkip: vi.fn(async () => {}),
     editDiscordEvent: vi.fn(async () => {}),
     refreshAll: vi.fn(async () => {}),
     send: vi.fn(async (): Promise<string | void> => 'msg1'),
