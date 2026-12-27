@@ -8,7 +8,8 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 
 - **Never ping @everyone, @here or roles.** The client sets `allowedMentions: { parse: [] }` globally. When something
   must ping people (reminders, announcements), pass the RSVP'd user IDs explicitly in `allowedMentions.users`.
-- **One server only.** `GUILD_ID` in env. Ignore events from any other guild.
+- **One server only.** `GUILD_ID` in env. Ignore events from any other guild, and clicks, forms, menus and
+  commands too (every running copy with the same token gets them, and button IDs are only row numbers). DMs are allowed.
 - **Pacific time by default** (`TIMEZONE=America/Los_Angeles`, via Luxon so DST is right). No language preference.
 - **Never commit secrets.** Token and IDs come from env vars; `.env.example` lists them.
 - Test in a test server before the main server.

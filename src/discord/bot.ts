@@ -265,6 +265,9 @@ export class EventBot {
     c.on(
       Events.InteractionCreate,
       guard('interaction', async (i) => {
+        // Buttons carry only our row number, so a click in another server would act on an unrelated event here. No reply
+        // either: another copy of the bot may be serving that server. DMs have no server (the role menu in signup DMs).
+        if (i.guildId && !this.ours(i.guildId)) return;
         if ((i.isButton() || i.isModalSubmit() || i.isStringSelectMenu()) && i.customId.startsWith('mgmt:')) {
           if (!i.inCachedGuild()) return;
           await this.manage.handle(i);
