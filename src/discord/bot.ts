@@ -27,6 +27,7 @@ import { log } from '../util/log.js';
 import { PagedChannel } from './board.js';
 import { Forum } from './forum.js';
 import { startupChecks } from './checks.js';
+import { ReplyAs, REPLY_COMMAND, isReplyModalId } from './replyAs.js';
 import { Timers } from './timers.js';
 import { Management, isAdmin, isMod, managementPages } from './manage.js';
 import type { Directory, Member } from '../web/server.js';
@@ -54,6 +55,7 @@ export class EventBot {
   private readonly forum: Forum;
   private readonly timers: Timers;
   private readonly manage: Management;
+  private readonly replyAs: ReplyAs;
   readonly actions: EventActions;
   private readonly panel: PagedChannel | null;
 
@@ -146,6 +148,7 @@ export class EventBot {
       },
     }, config.google ? new GoogleSheets(config.google) : null);
     this.manage = new Management(config, this.rsvp, this.ctx, this.actions);
+    this.replyAs = new ReplyAs(this.client, config);
     this.panel = config.managementChannelId
       ? new PagedChannel(this.client, db, config.managementChannelId, () =>
           managementPages(this.ctx, this.store.upcoming(), config.websiteUrl),
@@ -213,6 +216,7 @@ export class EventBot {
     const c = this.client;
     c.once(Events.ClientReady, (ready) => {
       log.info(`Logged in as ${ready.user.tag}`);
+      void this.replyAs.init().catch((e) => log.error(`Setting up "${REPLY_COMMAND}" failed`, e));
       startupChecks(this.client, this.config)
         .catch((e) => log.error('Startup checks failed to run', e))
         .then(() => this.forum.init())
@@ -251,6 +255,14 @@ export class EventBot {
         }
         if (i.isStringSelectMenu() && parseRoleSelectId(i.customId) != null) {
           await this.onRoleSelect(i);
+          return;
+        }
+        if (i.isMessageContextMenuCommand() && i.commandName === REPLY_COMMAND) {
+          await this.replyAs.onCommand(i);
+          return;
+        }
+        if (i.isModalSubmit() && isReplyModalId(i.customId)) {
+          await this.replyAs.onModal(i);
           return;
         }
         if (i.isButton()) await this.onButton(i);
