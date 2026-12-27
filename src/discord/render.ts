@@ -174,8 +174,8 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
 }
 
 /**
- * The "happening now" post in #events: its own red card, so several live events don't run together.
- * No pings (#event-reminders does those). Deleted when it ends.
+ * The "happening now" post in #events and #event-reminders: its own red card, so several live events don't run together.
+ * No pings (the reminder messages do those). Deleted when it ends.
  */
 export function liveMessage(event: EventRow): ContainerBuilder {
   const lines = [`### 🔴 Happening now: ${escapeMarkdown(event.title)}`, '', `🗓️ Until ${discordTs(endsAt(event), 't')}`];

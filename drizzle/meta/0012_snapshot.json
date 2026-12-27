@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b110a910-fa26-4ad9-b39f-af7eae9a9620",
+  "id": "fcddb58d-7543-43e7-bf05-7591e40b59bd",
   "prevId": "a2777939-7ea3-4e17-bd52-53fdf0fca2f0",
   "tables": {
     "board_messages": {
@@ -344,13 +344,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "forum_roster_message_id": {
-          "name": "forum_roster_message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "new_events_message_id": {
           "name": "new_events_message_id",
           "type": "text",
@@ -452,6 +445,21 @@
         },
         "live_message_id": {
           "name": "live_message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "live_reminder_announced": {
+          "name": "live_reminder_announced",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
+        "live_reminder_message_id": {
+          "name": "live_reminder_message_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
