@@ -27,6 +27,8 @@ export const events = sqliteTable(
     /** 'weekly' | 'biweekly' | 'monthly' | null. Used from build step 4. */
     repeat: text('repeat'),
     forumThreadId: text('forum_thread_id'),
+    /** Our pinned roster in a post the old bot made (its own first message can't be edited). Null in our own posts. */
+    forumRosterMessageId: text('forum_roster_message_id'),
     newEventsMessageId: text('new_events_message_id'),
     /**
      * Imported on the bot's very first run (it already existed, e.g. made under the old bot).

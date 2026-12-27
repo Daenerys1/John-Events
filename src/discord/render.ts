@@ -299,14 +299,17 @@ export function forumThreadName(event: EventRow, full: boolean, timezone: string
   return prefix + title + suffix;
 }
 
-/** First message of the forum post. Mentions render but never ping (allowedMentions is empty). */
-export function forumStarter(ctx: RenderCtx, event: EventRow): string {
+/**
+ * First message of the forum post. Mentions render but never ping (allowedMentions is empty).
+ * With `intro` it's the roster we pin in an old bot's post: the intro instead of the description, which is already there.
+ */
+export function forumStarter(ctx: RenderCtx, event: EventRow, intro?: string): string {
   const roster = ctx.rsvp.roster(event);
   const when = event.endAt
     ? `${discordTs(event.startAt, 'F')} – ${discordTs(event.endAt, 't')}`
     : discordTs(event.startAt, 'F');
-  const lines = [`## ${escapeMarkdown(event.title)}`];
-  if (event.description) lines.push(event.description.slice(0, 900));
+  const lines = [...(intro ? [intro, ''] : []), `## ${escapeMarkdown(event.title)}`];
+  if (event.description && !intro) lines.push(event.description.slice(0, 900));
   lines.push('', `🗓️ ${when}`);
   if (event.location) lines.push(`📍 ${event.location}`);
   lines.push(hostLine(event));
@@ -318,6 +321,7 @@ export function forumStarter(ctx: RenderCtx, event: EventRow): string {
   const cap = ctx.rsvp.capOf(event);
   const room = cap == null ? 'no limit' : signed >= cap ? `full (${cap} spots)` : `${cap - signed} of ${cap} spots left`;
   lines.push('', `**${signed} signed up** — ${room}`);
+  if (!event.signupsOpen) lines.push('🔒 Signups are closed');
   const roles = event.rolesEnabled ? ctx.rsvp.roles.list(event.id) : [];
   if (roles.length) lines.push(roleSummary(roles));
   // Mentions (like the old bot) but never pings: posted and edited with allowedMentions { parse: [] }.

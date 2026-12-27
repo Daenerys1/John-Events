@@ -251,8 +251,10 @@ Sends nothing; Interested people not on the old list go to `opt_outs`; due remin
 imported once (its Log says so); `--again` redoes it and overwrites signups made since.
 
 Startup sync ties those events to the old bot's forum posts by name (`Forum.adoptOldPosts`, only `quiet_import` events
-without a post), so 💬 links, renames, tags and adding/removing people work there. It adds nobody when linking, and the
-first message stays the old bot's (we can't edit it, and its buttons are dead).
+without a post), so 💬 links, renames, tags and adding/removing people work there. It adds nobody when linking. The
+first message stays the old bot's (we can't edit it, and its buttons are dead), so the bot posts its own live roster with
+buttons there, once, silently and pinned (`Forum.syncOldPost`, `forum_roster_message_id`, wording `OLD_POST_INTRO` in
+text.ts), except for events that already started.
 
 ## Code map
 

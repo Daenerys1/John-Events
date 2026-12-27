@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `forum_roster_message_id` text;

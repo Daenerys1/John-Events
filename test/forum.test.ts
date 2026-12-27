@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DateTime } from 'luxon';
 import { forumButtons, forumThreadName, forumStarter } from '../src/discord/render.js';
-import { Collection, ChannelType, type Client } from 'discord.js';
+import { Collection, ChannelType, MessageFlags, type Client } from 'discord.js';
 import { Forum, findPost, forumTagFor } from '../src/discord/forum.js';
 import { openDb } from '../src/db/client.js';
 import { EventStore } from '../src/events/store.js';
@@ -60,6 +60,8 @@ describe('forum', () => {
     expect(text).toMatch(/\*\*Waitlist\*\*\n<@w>/);
     const noCap = forumStarter(ctx, { ...rsvp.getEvent(e.id)!, cap: null });
     expect(noCap).toContain('signed up** — no limit');
+    expect(noCap).not.toContain('closed');
+    expect(forumStarter(ctx, { ...rsvp.getEvent(e.id)!, signupsOpen: false })).toContain('🔒 Signups are closed');
     const ids = JSON.stringify(forumButtons(base).map((r) => r.toJSON()));
     expect(ids).toContain('Join');
     expect(ids).toContain('Leave');
@@ -115,16 +117,26 @@ describe('old bot’s posts', () => {
     expect(match('Something else', '2026-11-15T18:00')).toBeNull();
   });
 
-  it('links it, then syncs without adding anyone, posting, or touching the old bot’s message', async () => {
+  /** An event with an old-bot post, plus a member's post with the same name. */
+  async function setup(startAt = at('2099-12-30T18:00')) {
     const db = openDb(':memory:');
     const store = new EventStore(db);
     const rsvp = new RsvpService(db);
-    const row = store.create({ ...base, id: undefined, title: 'Petty Theft', startAt: at('2026-12-30T18:00') } as never, { quiet: true });
+    const row = store.create({ ...base, id: undefined, title: 'Petty Theft', description: 'Bring a gift', startAt } as never, { quiet: true });
     rsvp.join(row, { userId: 'h', displayName: 'h', source: 'host' });
     const make = (id: string, ownerId: string) => {
+      const sent: any[] = [];
       const t = {
-        id, ownerId, name: 'Petty Theft — 12/30 6pm [7/15]', appliedTags: ['T-open', 'custom'], archived: false, isThread: () => true,
-        edit: vi.fn(async (x: object) => void Object.assign(t, x)), send: vi.fn(), members: { add: vi.fn(), remove: vi.fn() },
+        id, ownerId, name: `Petty Theft — ${DateTime.fromMillis(startAt, { zone: tz }).toFormat('M/d ha').toLowerCase()} [7/15]`,
+        appliedTags: ['T-open', 'custom'], archived: true, isThread: () => true, sent,
+        edit: vi.fn(async (x: object) => void Object.assign(t, x)), setArchived: vi.fn(async (a: boolean) => void (t.archived = a)),
+        send: vi.fn(async (p: any) => {
+          const m = { ...p, id: `m${sent.length}`, pin: vi.fn(async () => {}), edit: vi.fn(async (x: object) => void Object.assign(m, x)) };
+          sent.push(m);
+          return m;
+        }),
+        messages: { fetch: async (mid: string) => { const m = sent.find((x) => x.id === mid); if (!m) throw new Error('Unknown Message'); return m; } },
+        members: { add: vi.fn(), remove: vi.fn() },
         starter: { author: { id: ownerId }, content: 'old', components: [], edit: vi.fn() },
         fetchStarterMessage: async () => t.starter,
       };
@@ -143,18 +155,61 @@ describe('old bot’s posts', () => {
     const forum = new Forum(client, store, { rsvp, timezone: tz, guildId: '1' }, 'forum');
     await forum.init();
     await forum.adoptOldPosts([row]);
-    const linked = rsvp.getEvent(row.id)!;
-    expect(linked.forumThreadId).toBe('old');
-    forum.sync(linked);
-    await forum.idle();
-    expect(old.edit.mock.calls).toEqual([[{ name: 'Petty Theft — 12/30 6pm' }]]);
-    for (const f of [old.send, old.members.add, old.starter.edit, fan.edit]) expect(f).not.toHaveBeenCalled();
-    forum.sync(linked);
-    await forum.idle();
-    expect(old.edit).toHaveBeenCalledOnce();
+    const sync = async () => {
+      forum.sync(rsvp.getEvent(row.id)!);
+      await forum.idle();
+    };
+    return { store, rsvp, forum, old, fan, sync, event: () => rsvp.getEvent(row.id)! };
+  }
+
+  it('links it, fixes the name once, and adds nobody', async () => {
+    const s = await setup();
+    expect(s.event().forumThreadId).toBe('old');
+    await s.sync();
+    await s.sync();
+    expect(s.old.edit.mock.calls).toEqual([[{ name: 'Petty Theft — 12/30 6pm', archived: false }]]);
+    for (const f of [s.old.members.add, s.old.starter.edit, s.fan.edit, s.fan.send]) expect(f).not.toHaveBeenCalled();
     // Someone new joining goes into the old post.
-    forum.addGoing(linked, ['new']);
-    await forum.idle();
-    expect(old.members.add).toHaveBeenCalledWith('new');
+    s.forum.addGoing(s.event(), ['new']);
+    await s.forum.idle();
+    expect(s.old.members.add).toHaveBeenCalledWith('new');
+  });
+
+  it('pins one silent roster there and edits it from then on', async () => {
+    const s = await setup();
+    await s.sync();
+    const m = s.old.sent[0];
+    expect(m.content).toMatch(/^Hi I am John Events\. [^]*\*\*Going\*\*\n<@h>/);
+    expect(m.content).not.toContain('Bring a gift');
+    expect(m.allowedMentions).toEqual({ parse: [] });
+    expect(m.flags).toBe(MessageFlags.SuppressNotifications);
+    expect(JSON.stringify(m.components.map((r: any) => r.toJSON()))).toContain(`rsvp:join:${s.event().id}`);
+    expect(JSON.stringify(m.components.map((r: any) => r.toJSON()))).toContain('Add to Google Calendar');
+    expect(m.pin).toHaveBeenCalledOnce();
+
+    s.rsvp.join(s.event(), { userId: 'new', displayName: 'new', source: 'button' });
+    s.old.archived = true;
+    await s.sync();
+    await s.sync();
+    expect(m.edit).toHaveBeenCalledOnce();
+    expect(s.old.archived).toBe(false);
+    expect(m.content).toContain('<@h>, <@new>');
+
+    // Deleted by someone: stays gone.
+    s.old.sent.length = 0;
+    await s.sync();
+    expect(s.old.send).toHaveBeenCalledOnce();
+  });
+
+  it('posts no roster for events that started, finished or were cancelled', async () => {
+    const started = await setup(Date.now() - 60_000);
+    await started.sync();
+    expect(started.old.send).not.toHaveBeenCalled();
+    for (const status of ['active', 'finished', 'cancelled'] as const) {
+      const s = await setup();
+      s.store.setStatus(s.event().id, status);
+      await s.sync();
+      expect(s.old.send).not.toHaveBeenCalled();
+    }
   });
 });
