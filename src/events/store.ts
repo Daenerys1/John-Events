@@ -121,7 +121,7 @@ export class EventStore {
         status,
         cap,
         repeat: info.repeat === undefined ? existing.repeat : info.repeat,
-        ...(moved ? { reminderHourSent: false, reminderStartSent: false, liveAnnounced: false, liveReminderAnnounced: false } : {}),
+        ...(moved ? { reminderHourSent: false, reminderStartSent: false, liveReminderAnnounced: false } : {}),
       })
       .where(eq(events.id, existing.id))
       .returning()
@@ -161,7 +161,7 @@ export class EventStore {
     const moved = edit.startAt !== existing.startAt;
     return this.db
       .update(events)
-      .set({ ...edit, ...(moved ? { reminderHourSent: false, reminderStartSent: false, liveAnnounced: false, liveReminderAnnounced: false } : {}) })
+      .set({ ...edit, ...(moved ? { reminderHourSent: false, reminderStartSent: false, liveReminderAnnounced: false } : {}) })
       .where(eq(events.id, existing.id))
       .returning()
       .get();
@@ -179,11 +179,11 @@ export class EventStore {
     return this.db.update(events).set(change).where(eq(events.id, id)).returning().get();
   }
 
-  setLive(id: number, change: Partial<Pick<EventRow, 'liveAnnounced' | 'liveMessageId' | 'liveReminderAnnounced' | 'liveReminderMessageId'>>): EventRow {
+  setLive(id: number, change: Partial<Pick<EventRow, 'liveMessageId' | 'liveReminderAnnounced' | 'liveReminderMessageId'>>): EventRow {
     return this.db.update(events).set(change).where(eq(events.id, id)).returning().get();
   }
 
-  /** Finished/cancelled events with a "happening now" message still up (#events or #event-reminders). */
+  /** Finished/cancelled events with a "happening now" message still up. */
   staleLiveMessages(): EventRow[] {
     return this.db
       .select()
@@ -204,7 +204,7 @@ export class EventStore {
   rollTo(id: number, startAt: number, endAt: number | null): EventRow {
     return this.db
       .update(events)
-      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false, potluckReminderSent: false, liveAnnounced: false, liveReminderAnnounced: false, potluckItems: null, confirmChannelId: null, confirmMessageId: null, confirmAskedAt: null })
+      .set({ startAt, endAt, status: 'scheduled', reminderHourSent: false, reminderStartSent: false, potluckReminderSent: false, liveReminderAnnounced: false, potluckItems: null, confirmChannelId: null, confirmMessageId: null, confirmAskedAt: null })
       .where(eq(events.id, id))
       .returning()
       .get();

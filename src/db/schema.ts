@@ -52,10 +52,10 @@ export const events = sqliteTable(
     potluckReminderSent: integer('potluck_reminder_sent', { mode: 'boolean' }).notNull().default(false),
     /** Last read of the sheet's rows (JSON PotluckItem[]), shown in the forum post's first message. */
     potluckItems: text('potluck_items'),
-    /** "Happening now" notice in #events: posted for this occurrence, and its message (deleted when it ends). */
+    /** The "happening now" card used to go in #events too. Only read to take down one still up; liveAnnounced is unused. */
     liveAnnounced: integer('live_announced', { mode: 'boolean' }).notNull().default(false),
     liveMessageId: text('live_message_id'),
-    /** The same card in #event-reminders, tracked on its own. */
+    /** "Happening now" card in #event-reminders: posted for this occurrence, and its message (deleted when it ends). */
     liveReminderAnnounced: integer('live_reminder_announced', { mode: 'boolean' }).notNull().default(false),
     liveReminderMessageId: text('live_reminder_message_id'),
     /** "Still coming? React 👍 or ❤️" message for the current occurrence (reactions on it = confirmed). */

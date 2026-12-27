@@ -16,7 +16,7 @@ import type { EventRow } from '../db/schema.js';
 import type { Roster, RsvpService } from '../rsvp/service.js';
 import { boardDate, discordTs, shortDate } from '../util/time.js';
 import { repeatLabel } from '../events/recurrence.js';
-import { endsAt, isLive } from '../events/store.js';
+import { endsAt } from '../events/store.js';
 import { categoryEmoji, type PotluckItem } from '../events/potluck.js';
 
 export const ACCENT = 0x5865f2;
@@ -155,7 +155,7 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
   let count = 0;
   let chars = 0;
   for (const event of upcoming) {
-    let text = eventLines(ctx, event, { live: isLive(event) });
+    let text = eventLines(ctx, event);
     if (text.length > MAX_TEXT_PER_PAGE) text = text.slice(0, MAX_TEXT_PER_PAGE - 1) + '…';
     if (!current || count >= MAX_EVENTS_PER_PAGE || chars + text.length > MAX_TEXT_PER_PAGE) {
       current = new ContainerBuilder().setAccentColor(ACCENT);
@@ -174,7 +174,7 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
 }
 
 /**
- * The "happening now" post in #events and #event-reminders: its own green card, so several live events don't run together.
+ * The "happening now" post in #event-reminders: its own green card, so several live events don't run together.
  * No pings (the reminder messages do those). Deleted when it ends.
  */
 export function liveMessage(event: EventRow): ContainerBuilder {

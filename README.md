@@ -112,7 +112,7 @@ Short version, in an admin PowerShell in the project folder: `powershell -Execut
   Fill the cap and it becomes `[Full] …` tagged `full` (Discord only allows about 2 renames per 10 minutes, so a
   quick full/not-full flip can take a few minutes to show). Cancel the event and it gets the `cancelled` tag.
 - Events that existed before you set `FORUM_CHANNEL_ID` get their post when the bot restarts.
-- When an event starts, #events marks it `🟢 Happening now` and posts a "Happening now" card there and in #event-reminders (removed when it ends).
+- When an event starts, #event-reminders gets a green "🟢 Happening now" card (removed when it ends). Nothing about it goes in #events.
 - Press **End event** on Discord: the #past-events line comes right away.
 - Website from Discord: **Details** on an event has **⚙️ Settings** (host/mods), **Add to Google Calendar** and **🗓️ Calendar & sync** buttons;
   #event-management has a **Settings →** link per event.
