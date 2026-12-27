@@ -53,6 +53,9 @@ export const events = sqliteTable(
     /** "Happening now" notice in #events: posted for this occurrence, and its message (deleted when it ends). */
     liveAnnounced: integer('live_announced', { mode: 'boolean' }).notNull().default(false),
     liveMessageId: text('live_message_id'),
+    /** The same card in #event-reminders, tracked on its own. */
+    liveReminderAnnounced: integer('live_reminder_announced', { mode: 'boolean' }).notNull().default(false),
+    liveReminderMessageId: text('live_reminder_message_id'),
     /** "Still coming? React 👍 or ❤️" message for the current occurrence (reactions on it = confirmed). */
     confirmChannelId: text('confirm_channel_id'),
     confirmMessageId: text('confirm_message_id'),
