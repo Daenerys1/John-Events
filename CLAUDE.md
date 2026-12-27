@@ -45,7 +45,7 @@ With the website on: link buttons **🗓️ Calendar** (everyone) and **⚙️ S
 While an event is on (started on Discord, or between its start and end) its entry shows `🔴 Happening now · until 10pm`,
 and the bot posts a red "🔴 Happening now: Title" card (until-time, place, forum link; no pings) in #events and #event-reminders, deleted when it
 ends or is cancelled (timers `go-live` / `end-live`, `live_announced` / `live_message_id` on the event row;
-`go-live-reminders` / `end-live-reminders` and `live_reminder_*` for the #event-reminders copy).
+`go-live-reminders` / `end-live-reminders` and `live_reminder_*` for the #event-reminders copy). Posted cards are edited when their link, title, place or end time changes (`refreshLive`).
 
 **#new-events**: one plain message per new event, same lines as #events without buttons, edited live.
 

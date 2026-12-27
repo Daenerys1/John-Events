@@ -106,6 +106,7 @@ describe('Timers', () => {
   function fakeClient() {
     const sent: { channel: string; content: string; users?: string[] }[] = [];
     const deleted: string[] = [];
+    const edited: { id: string; content: string }[] = [];
     const client = {
       channels: {
         fetch: async (id: string) => ({
@@ -116,11 +117,15 @@ describe('Timers', () => {
             sent.push({ channel: id, content, users: m.allowedMentions.users });
             return { id: `msg${sent.length}` };
           },
-          messages: { delete: async (mid: string) => void deleted.push(`${id}/${mid}`) },
+          messages: {
+            delete: async (mid: string) => void deleted.push(`${id}/${mid}`),
+            edit: async (mid: string, m: { components: { toJSON(): unknown }[] }) =>
+              void edited.push({ id: `${id}/${mid}`, content: JSON.stringify(m.components.map((c) => c.toJSON())) }),
+          },
         }),
       },
     };
-    return { client: client as never, sent, deleted };
+    return { client: client as never, sent, deleted, edited };
   }
 
   it('sends each reminder once and only pings Going', async () => {
@@ -206,6 +211,33 @@ describe('Timers', () => {
     await t.tick();
     await t.tick();
     expect(sent.map((s) => [s.channel, s.users])).toEqual([['rem', undefined]]);
+  });
+
+  it('cards link to the forum post, and ones already up get the link when the post is linked later', async () => {
+    const { store, rsvp, ctx, mk } = setup();
+    const e = mk(Date.now() - H);
+    store.markReminder(e.id, 'hour');
+    store.markReminder(e.id, 'start');
+    const { client, sent, edited } = fakeClient();
+    const hooks = { afterChange: vi.fn(async () => {}), discordRecurs: vi.fn(async () => false), moveDiscordEvent: vi.fn(async () => {}), potluckReminder: vi.fn(async () => {}), resetPotluck: vi.fn(async () => {}) };
+    const t = new Timers(client, config, store, rsvp, ctx, hooks);
+    await t.tick();
+    await t.tick();
+    expect(sent).toHaveLength(2);
+    expect(edited).toEqual([]);
+
+    store.setForumThread(e.id, '55');
+    await t.tick();
+    await t.tick();
+    const row = rsvp.getEvent(e.id)!;
+    expect(edited.map((m) => m.id)).toEqual([`ev/${row.liveMessageId}`, `rem/${row.liveReminderMessageId}`]);
+    expect(edited.every((m) => m.content.includes('💬 <#55>'))).toBe(true);
+
+    // After a restart the bot doesn't know what the cards show, so it redraws them once.
+    edited.length = 0;
+    await new Timers(client, config, store, rsvp, ctx, hooks).tick();
+    expect(edited).toHaveLength(2);
+    expect(sent).toHaveLength(2);
   });
 
   it('changing the time mid-event replaces both cards instead of leaving old ones behind', async () => {

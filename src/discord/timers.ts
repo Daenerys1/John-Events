@@ -65,6 +65,8 @@ export interface TimerHooks {
 export class Timers {
   private handle: NodeJS.Timeout | null = null;
   private ticking = false;
+  /** What each "happening now" card last showed, by message ID (empty after a restart, so each is redrawn once). */
+  private readonly liveShown = new Map<string, string>();
 
   constructor(
     private readonly client: Client,
@@ -98,6 +100,7 @@ export class Timers {
             log.error(`Timer ${action} failed for event #${e.id}`, err);
           }
         }
+        await this.refreshLive(e.id, now);
       }
     } finally {
       this.ticking = false;
@@ -166,6 +169,7 @@ export class Timers {
         flags: MessageFlags.IsComponentsV2,
         allowedMentions: { parse: [] },
       });
+      this.liveShown.set(msg.id, JSON.stringify(liveMessage(e).toJSON()));
       return msg.id;
     } catch (err) {
       log.error(`Couldn't post "happening now" for "${e.title}"`, err);
@@ -173,7 +177,34 @@ export class Timers {
     }
   }
 
+  /** Edits the posted cards when something on them changed (forum post linked later, new title, place or end time). */
+  private async refreshLive(eventId: number, now: number) {
+    const e = this.rsvp.getEvent(eventId);
+    if (!e || !isLive(e, now)) return;
+    const card = liveMessage(e);
+    const shown = JSON.stringify(card.toJSON());
+    for (const [channelId, messageId] of [
+      [this.config.eventsChannelId, e.liveMessageId],
+      [this.config.remindersChannelId, e.liveReminderMessageId],
+    ]) {
+      if (!channelId || !messageId || this.liveShown.get(messageId) === shown) continue;
+      // Mark first: a failed edit is logged, not retried every 30s.
+      this.liveShown.set(messageId, shown);
+      try {
+        const channel = await this.channel(channelId);
+        await channel.messages.edit(messageId, {
+          components: [card],
+          flags: MessageFlags.IsComponentsV2,
+          allowedMentions: { parse: [] },
+        });
+      } catch (err) {
+        log.warn(`Couldn't update the "happening now" message for "${e.title}"`, err);
+      }
+    }
+  }
+
   private async deleteLive(e: EventRow, channelId: string, messageId: string) {
+    this.liveShown.delete(messageId);
     try {
       const channel = await this.channel(channelId);
       await channel.messages.delete(messageId);
