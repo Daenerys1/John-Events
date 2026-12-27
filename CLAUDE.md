@@ -43,7 +43,7 @@ With the website on: link buttons **🗓️ Calendar** (everyone) and **⚙️ S
 ❌ **Waitlist**. Host listed first and underlined. Buttons on each: Join, Maybe, Leave, Details.
 (Built with Components V2; 40 components per message, so 5 events per message, multiple messages if needed.)
 While an event is on (started on Discord, or between its start and end) its entry shows `🟢 Happening now · until 10pm`,
-and the bot posts a "🟢 Happening now: Title" card with a red stripe (until-time, place, forum link; no pings) in #events and #event-reminders, deleted when it
+and the bot posts a "🟢 Happening now: Title" card with a green stripe (until-time, place, forum link; no pings) in #events and #event-reminders, deleted when it
 ends or is cancelled (timers `go-live` / `end-live`, `live_announced` / `live_message_id` on the event row;
 `go-live-reminders` / `end-live-reminders` and `live_reminder_*` for the #event-reminders copy). Posted cards are edited when their link, title, place or end time changes (`refreshLive`).
 
