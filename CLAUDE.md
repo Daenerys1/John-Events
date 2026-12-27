@@ -69,7 +69,7 @@ green stripe (until-time, place, forum link; no pings), under the start ping, de
 
 **#event-management** (visible to hosts for their own events, mods/admins for all): paginated embed ("Page 1 of 5"),
 **Create an event** + **🌐 Advanced Settings** buttons at the top of page 1 and the bottom of the last page,
-**Settings →** link to the website per event, buttons Edit, Repeat (shows 🔁 Repeats weekly once set),
+**Settings →** link to the website per event, buttons Edit, 📷 Add a photo, Repeat (shows 🔁 Repeats weekly once set),
 Close signups, End (while live) or More…, Cancel (red). Create an event = pop-up form that makes a real Discord event
 (hosted by the clicker; needs Create Events or mod). End times: the When box takes an optional end (`7/11 8pm-11pm`,
 `8-11pm`, `10pm-2am`, `8pm for 90m`; `parseWhenRange` in `src/util/parseWhen.ts`); no end = 3 hours
@@ -93,7 +93,8 @@ cover picked in Discord's event form shows up by itself (`image_hash` column, `p
 links that don't expire; no files stored). Shown as an embed under the forum starter / pinned roster and #new-events
 (needs Embed Links there), a thumbnail on #events (a photo costs 2 more components, so pages are filled by component
 count), and on top of the Details card. Hosts and mods change it (`EventActions.setPhoto`, 8 MB, JPG/PNG/GIF) with
-📷 Add a photo under the "Made it" reply or in More…, or in the website's Photo card (which first shrinks it to a JPG).
+📷 Add a photo next to Edit on each event in #event-management (user, Dec 27: not tucked away in More…; Remove photo is
+in there) or under the "Made it" reply, or in the website's Photo card (which first shrinks it to a JPG).
 The website shows it there, in the calendar pop-up, and as a thumbnail in the My events list (not in the calendar grid).
 
 **Pointing people to the website** (same day; members didn't know it exists): "🌐 See it on the website" button in the forum

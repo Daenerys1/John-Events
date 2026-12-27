@@ -79,8 +79,9 @@ export function parseMgmtId(id: string): { action: MgmtAction; eventId: number }
 
 /*
  * Like the old bot: "Create an event" + "🌐 Advanced Settings" at the top of page 1 and the bottom of the last page,
- * then entries of text + 1 row of 5 buttons, "Page N of M" at the end. Components V2 allows 40 per message:
- * container 1 + 2 × (row of 2 = 3) + separators + 3 × (text + row of 5 = 7) stays well under.
+ * then entries of text + 2 rows of buttons (5 + 1: Discord fits 5 in a row), "Page N of M" at the end. Components V2 allows 40 per message:
+ * container 1 + 2 × (row of 2 = 3) + separators + 3 × (text + 2 rows = 9): 39 with one page, so there's no room for
+ * another button per event.
  */
 const PER_PAGE = 3;
 /** Used by the Create an event button (not tied to an event). */
@@ -140,7 +141,7 @@ export function managementPages(ctx: RenderCtx, upcoming: EventRow[], websiteUrl
       c.addTextDisplayComponents(
         new TextDisplayBuilder().setContent(eventLines(ctx, e, { titleSuffix: noHost + settings, showRepeat: true, live: isLive(e, now) }).slice(0, 900)),
       );
-      c.addActionRowComponents(managementButtons(e, now));
+      c.addActionRowComponents(...managementButtons(e, now));
     });
     c.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# Page ${p + 1} of ${total}`));
     if (p === total - 1) c.addSeparatorComponents(sep()).addActionRowComponents(createRow(websiteUrl, 1));
@@ -149,25 +150,29 @@ export function managementPages(ctx: RenderCtx, upcoming: EventRow[], websiteUrl
   return pages;
 }
 
-/** Edit / Repeat / Close signups / (End while it's on, otherwise More…) / Cancel. */
+/** Edit / Photo / Repeat / Close signups / Cancel, then End while it's on, otherwise More…. */
 function managementButtons(e: EventRow, now = Date.now()) {
   const repeat = new ButtonBuilder()
     .setCustomId(mgmtId('repeat', e.id))
     .setLabel(repeatText(e.repeat))
     .setStyle(ButtonStyle.Secondary);
   if (e.repeat) repeat.setEmoji('🔁');
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+  const first = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(mgmtId('edit', e.id)).setLabel('Edit').setStyle(ButtonStyle.Secondary),
+    photoButton(e),
     repeat,
     new ButtonBuilder()
       .setCustomId(mgmtId('signups', e.id))
       .setLabel(e.signupsOpen ? 'Close signups' : 'Open signups')
       .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(mgmtId('cancel', e.id)).setLabel('Cancel').setStyle(ButtonStyle.Danger),
+  );
+  const second = new ActionRowBuilder<ButtonBuilder>().addComponents(
     isLive(e, now)
       ? new ButtonBuilder().setCustomId(mgmtId('end', e.id)).setLabel('End').setStyle(ButtonStyle.Secondary)
       : new ButtonBuilder().setCustomId(mgmtId('more', e.id)).setLabel('More…').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(mgmtId('cancel', e.id)).setLabel('Cancel').setStyle(ButtonStyle.Danger),
   );
+  return [first, second];
 }
 
 // ------------------------------------------------------------------ permissions
@@ -390,15 +395,18 @@ export class Management {
                 : []),
             ),
             // Its own row: the first one can already hold Discord's max of 5 buttons.
-            new ActionRowBuilder<ButtonBuilder>().addComponents(
-              photoButton(e),
-              ...(e.imageHash
-                ? [new ButtonBuilder().setCustomId(mgmtId('photo-remove', e.id)).setLabel('Remove photo').setStyle(ButtonStyle.Secondary)]
-                : []),
-              ...(mod
-                ? [new ButtonBuilder().setCustomId(mgmtId('host', e.id)).setLabel(e.hostId ? 'Change host' : 'Set host').setEmoji('👑').setStyle(ButtonStyle.Secondary)]
-                : []),
-            ),
+            ...(e.imageHash || mod
+              ? [
+                  new ActionRowBuilder<ButtonBuilder>().addComponents(
+                    ...(e.imageHash
+                      ? [new ButtonBuilder().setCustomId(mgmtId('photo-remove', e.id)).setLabel('Remove photo').setStyle(ButtonStyle.Secondary)]
+                      : []),
+                    ...(mod
+                      ? [new ButtonBuilder().setCustomId(mgmtId('host', e.id)).setLabel(e.hostId ? 'Change host' : 'Set host').setEmoji('👑').setStyle(ButtonStyle.Secondary)]
+                      : []),
+                  ),
+                ]
+              : []),
           ],
           flags: MessageFlags.Ephemeral,
         });
