@@ -67,6 +67,8 @@ export interface Detail {
     id: number;
     title: string;
     description: string;
+    /** The description without the old bot's signup lines, for showing. */
+    about: string;
     location: string;
     startAt: number;
     endAt: number | null;
