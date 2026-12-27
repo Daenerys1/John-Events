@@ -163,6 +163,7 @@ function EventList({ me, go }: { me: Me; go: (to: string) => void }) {
             }}
           >
             <DateBadge ms={e.startAt} />
+            {e.photoUrl && <img className="thumb" src={e.photoUrl} alt="" loading="lazy" />}
             <div className="grow">
               <div className="title">{e.title}</div>
               <div className="muted">

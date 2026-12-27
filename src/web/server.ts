@@ -204,6 +204,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     return {
       id: e.id,
       title: e.title,
+      photoUrl: photoUrl(e, 512),
       startAt: e.startAt,
       when: DateTime.fromMillis(e.startAt, { zone: tz }).toFormat('ccc, LLL d · h:mm a ZZZZ'),
       location: e.location,

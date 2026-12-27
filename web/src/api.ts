@@ -9,6 +9,7 @@ export interface Me {
 export interface EventSummary {
   id: number;
   title: string;
+  photoUrl: string | null;
   startAt: number;
   when: string;
   location: string;

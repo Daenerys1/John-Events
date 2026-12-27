@@ -171,6 +171,9 @@ describe('changing the photo', () => {
     const ok = await upload(HOST);
     expect(ok.json().event.photoUrl).toContain('/newhash.png');
 
+    const list = await app.inject({ url: '/api/events', headers: { cookie: `${SESSION_COOKIE}=${makeSession('x'.repeat(40), HOST)}` } });
+    expect(list.json()[0].photoUrl).toContain('/newhash.png');
+
     // The Discord button: any member, no month needed.
     const cal = await app.inject({ url: `/api/calendar?event=${e.id}`, headers: { cookie: `${SESSION_COOKIE}=${makeSession('x'.repeat(40), '1000000000000000002')}` } });
     expect(cal.json().events.map((x: { id: number }) => x.id)).toContain(e.id);
