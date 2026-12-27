@@ -81,7 +81,7 @@ export class EventBot {
       rsvp: this.rsvp,
       timezone: config.timezone,
       guildId: config.guildId,
-      icsUrl: web && site ? (e) => `${site}/ics/${e.id}/${eventIcsSig(web.sessionSecret, e.id)}.ics` : undefined,
+      icsUrl: web && site ? (e) => `${site}/add/${e.id}/${eventIcsSig(web.sessionSecret, e.id)}` : undefined,
       websiteUrl: web && site ? site : undefined,
     };
     this.board = new PagedChannel(this.client, db, config.eventsChannelId, () => boardPages(this.ctx, this.store.upcoming()));

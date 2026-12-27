@@ -64,7 +64,6 @@ case "$cmd" in
     use_domain "$d"
     systemctl restart "$SERVICE"
     warn "Add https://$d/auth/callback in the Discord Developer Portal (your app > OAuth2 > Redirects), or website login fails."
-    warn "Anyone who synced their calendar (📲 Sync to my calendar) needs to sync again: the old link stops working."
     ;;
   import-old)
     # One-time: copy hosts and signups from the old Event-Manager bot's posts. Without "apply" it only shows them.

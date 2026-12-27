@@ -38,7 +38,7 @@ export interface RenderCtx {
   rsvp: RsvpService;
   timezone: string;
   guildId: string;
-  /** https link to a single event's .ics (opens Apple Calendar's Add sheet). Only when the website is on. */
+  /** The website's "Add to Apple Calendar" page for one event (`src/web/addPage.ts`). Only when the website is on. */
   icsUrl?: (event: EventRow) => string;
   /** Only when the website is on. */
   websiteUrl?: string;

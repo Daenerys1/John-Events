@@ -16,7 +16,8 @@ import type { RsvpService } from '../rsvp/service.js';
 import { LIMITS, UserError, type Attachment, type Audience, type Delivery, type EventActions } from '../discord/actions.js';
 import { log } from '../util/log.js';
 import { SESSION_COOKIE, SESSION_DAYS, checkEventIcsSig, checkFeedToken, feedToken, makeSession, randomState, readSession } from './session.js';
-import { buildIcs, type FeedItem } from '../events/ics.js';
+import { buildEventIcs, buildIcs, googleAddLink, type FeedItem } from '../events/ics.js';
+import { addPage, addPageMissing } from './addPage.js';
 import { localDate } from '../events/recurrence.js';
 import { DEFAULT_LENGTH_HOURS } from '../util/parseWhen.js';
 import { allowedRoles } from '../events/gate.js';
@@ -435,37 +436,53 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     },
   );
 
+  /** The event behind a signed single-event link, or null. The signature stops people guessing other events by ID. */
+  const signedEvent = (idText: string, sig: string): EventRow | null => {
+    const id = Number(idText);
+    if (!Number.isInteger(id) || !checkEventIcsSig(web.sessionSecret, id, sig)) return null;
+    return rsvp.getEvent(id) ?? null;
+  };
+  const calendarItem = (e: EventRow): FeedItem => ({
+    uid: `${e.id}-${localDate(e.startAt, tz)}@john-events`,
+    startAt: e.startAt,
+    endAt: e.endAt,
+    title: e.title,
+    location: e.location,
+    description: [e.description, e.forumThreadId ? `Forum post: https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : '']
+      .filter(Boolean)
+      .join('\n\n'),
+    url: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
+    cancelled: e.status === 'cancelled',
+  });
+
+  /** Where "Add to Apple Calendar" in Discord goes: a page that gets the event file opened by Safari (see addPage.ts). */
+  app.get('/add/:id/:sig', async (req: FastifyRequest<{ Params: { id: string; sig: string } }>, reply) => {
+    const { id, sig } = req.params;
+    const e = signedEvent(id, sig);
+    if (!e) return reply.code(404).type('text/html; charset=utf-8').send(addPageMissing());
+    const item = calendarItem(e);
+    return reply
+      .type('text/html; charset=utf-8')
+      .header('cache-control', 'no-cache')
+      .send(addPage({ item, timezone: tz, fileUrl: `${baseUrl}/ics/${id}/${sig}.ics?file=1`, googleUrl: googleAddLink(item) }));
+  });
+
   /**
-   * One event as .ics, for the "Add to Apple Calendar" buttons in Discord. Opening it on an iPhone, iPad or Mac shows
-   * Calendar's Add sheet. The signature in the link stops people guessing other events by ID.
+   * One event as .ics. Our page links here with ?file=1. Buttons posted before that page existed come here without it:
+   * a browser is sent to the page, anything else (a calendar app) gets the file.
    */
-  app.get('/ics/:id/:file', async (req: FastifyRequest<{ Params: { id: string; file: string } }>, reply) => {
-    const id = Number(req.params.id);
-    const sig = req.params.file.replace(/\.ics$/, '');
-    const e = Number.isInteger(id) ? rsvp.getEvent(id) : null;
-    if (!e || !req.params.file.endsWith('.ics') || !checkEventIcsSig(web.sessionSecret, id, sig)) {
-      return reply.code(404).send({ error: 'Not found.' });
-    }
-    const ics = buildIcs(e.title, [
-      {
-        uid: `${e.id}-${localDate(e.startAt, tz)}@john-events`,
-        startAt: e.startAt,
-        endAt: e.endAt,
-        title: e.title,
-        location: e.location,
-        description: [e.description, e.forumThreadId ? `Forum post: https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : '']
-          .filter(Boolean)
-          .join('\n\n'),
-        url: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
-        cancelled: e.status === 'cancelled',
-      },
-    ]);
+  app.get('/ics/:id/:file', async (req: FastifyRequest<{ Params: { id: string; file: string }; Querystring: { file?: string } }>, reply) => {
+    const { id, file } = req.params;
+    const sig = file.replace(/\.ics$/, '');
+    const e = file.endsWith('.ics') ? signedEvent(id, sig) : null;
+    if (!e) return reply.code(404).send({ error: 'Not found.' });
+    reply.header('cache-control', 'no-cache').header('vary', 'accept');
+    if (!req.query.file && req.headers.accept?.includes('text/html')) return reply.redirect(`${baseUrl}/add/${id}/${sig}`);
     const filename = e.title.replace(/[^\w -]+/g, '').trim().slice(0, 60) || 'event';
     return reply
       .header('content-type', 'text/calendar; charset=utf-8')
       .header('content-disposition', `inline; filename="${filename}.ics"`)
-      .header('cache-control', 'no-cache')
-      .send(ics);
+      .send(buildEventIcs(calendarItem(e)));
   });
 
   app.get('/api/events/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
