@@ -28,6 +28,12 @@ describe('management panel', () => {
     const { store, ctx, mk } = setup();
     for (let i = 0; i < 9; i++) mk(i);
     store.setRepeat(store.upcoming()[0].id, 'weekly');
+    // Fullest a page gets: three events with both the top and bottom rows.
+    const single = managementPages(ctx, store.upcoming().slice(0, 3), 'https://events.example')[0].toJSON();
+    expect(count(single)).toBeLessThanOrEqual(40);
+    const rows = (single.components as any[]).filter((c) => c.type === 1).map((r) => r.components.map((b: any) => b.label));
+    expect(rows[1]).toEqual(['Edit', 'Add a photo', 'Repeats weekly', 'Close signups', 'Cancel']);
+    expect(rows[2]).toEqual(['More…']);
     const pages = managementPages(ctx, store.upcoming(), 'https://events.example');
     expect(pages).toHaveLength(3);
     for (const p of pages) expect(count(p.toJSON())).toBeLessThanOrEqual(40);
