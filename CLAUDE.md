@@ -213,8 +213,10 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
      under Discord's 512-char URL limit) and "🗓️ Calendar & sync".
    - **Add to Google Calendar / Add to Apple Calendar** buttons (`calendarButtons` / `calendarRow` in render.ts) on the
      Details card, a second row under the forum starter, the Join/Maybe confirmation and the signup DM (with
-     `CALENDAR_HINT`). Apple = `/ics/<id>/<sig>.ics` (single event, `eventIcsSig` HMAC so IDs can't be guessed; only
-     when the website is on), which opens Calendar's Add sheet on iPhone/iPad/Mac.
+     `CALENDAR_HINT`). Apple = the page `/add/<id>/<sig>` (`src/web/addPage.ts`, `eventIcsSig` HMAC so IDs can't be
+     guessed; only when the website is on). On iPhone/iPad only Safari shows Calendar's Add sheet for an .ics, so its button
+     opens `/ics/<id>/<sig>.ics?file=1` through `x-safari-https://`. Browsers on the older `/ics/….ics` buttons are sent to
+     that page. Google's subscribe link needs `webcal://` in `cid` ("Unable to add calendar" with https).
    - Create an event → private "Does it repeat?" select (none / weekly / every 2 weeks / monthly, `create-repeat`);
      picking a repeat explains how to skip a date.
    - **Skip** (`event_skips` table, by local date YYYY-MM-DD; `EventActions.skipDate`): #event-management More… →
@@ -263,7 +265,8 @@ leftover environment variables (`dotenv` with `override: true`).
 `--domain <name>`) installs Node 24 + Caddy (auto HTTPS reverse proxy to `127.0.0.1:PORT`, falls back to
 `<ip>.sslip.io`), ufw 22/80/443, unattended upgrades, a `johnevents` system user and a `john-events` systemd service
 (code in `/opt/john-events`). `john-events` command (`deploy/linux/bot.sh`) = status/logs/start/stop/restart/update/
-backup/domain/uninstall; backup zips use the same layout as `bot.ps1 backup` (`.env` + `events.sqlite`), so they move
+backup/domain/uninstall. After `domain`, Caddy keeps serving calendar links (`/ics /feed /add`) on old addresses and
+redirects the rest, since DMs already sent can't be changed; backup zips use the same layout as `bot.ps1 backup` (`.env` + `events.sqlite`), so they move
 both ways (newest 14 zips kept on the server). `deploy/windows/server-backup.ps1` (`setup <ip>` / run / status / remove) runs
 on the user's own PC instead of paying for Hetzner Backups: an hourly per-user scheduled task that, once a day, runs
 `john-events backup` over SSH and downloads the zip to `~\John-Events-Backups` (30 kept; popup after 3 days without one).

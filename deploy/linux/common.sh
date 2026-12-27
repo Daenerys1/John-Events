@@ -60,9 +60,24 @@ db_path() {
   case "$p" in /*) echo "$p" ;; *) echo "$ROOT/${p#./}" ;; esac
 }
 
+# Addresses the website had before $1. Buttons in old DMs and synced calendars still use them.
+old_domains() {
+  local ip current
+  ip="$(public_ipv4)"; current="$(get_env WEBSITE_URL)"
+  case "$current" in https://*) current="${current#https://}"; current="${current%%/*}" ;; *) current= ;; esac
+  # Tailscale names (from the Windows PC) never point at this server.
+  {
+    sed -n 's/^# Old addresses: //p' "$CADDYFILE" 2>/dev/null | tr ' ' '\n' || true
+    echo "$current"
+    [ -z "$ip" ] || echo "${ip//./-}.sslip.io"
+  } | awk -v new="$1" 'NF && $0 != new && $0 !~ /\.ts\.net$/ && !seen[$0]++' | paste -sd ' ' -
+}
+
 # Writes the Caddyfile for a domain (HTTPS certificate is automatic) and points WEBSITE_URL at it.
+# Old addresses keep serving calendar links; everything else on them goes to the new one (sign-in only works there).
 use_domain() {
-  local domain="$1" port
+  local domain="$1" port old
+  old="$(old_domains "$domain")"
   port="$(get_env PORT)"; [ -n "$port" ] || port=3000
   cat > "$CADDYFILE" <<CADDY
 # Managed by deploy/linux (john-events domain <name> rewrites it).
@@ -71,6 +86,23 @@ $domain {
 	reverse_proxy 127.0.0.1:$port
 }
 CADDY
+  if [ -n "$old" ]; then
+    cat >> "$CADDYFILE" <<CADDY
+
+# Old addresses: $old
+${old// /, } {
+	encode gzip
+	@calendar path /ics/* /feed/* /add/*
+	handle @calendar {
+		reverse_proxy 127.0.0.1:$port
+	}
+	handle {
+		redir https://$domain{uri}
+	}
+}
+CADDY
+    ok "Calendar links on the old address still work: $old"
+  fi
   set_env WEBSITE_URL "https://$domain"
   lock_env
   systemctl reload caddy 2>/dev/null || systemctl restart caddy

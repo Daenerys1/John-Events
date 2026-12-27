@@ -104,6 +104,13 @@ describe('forum post', () => {
     store.setImage(e.id, null);
     await sync();
     expect(msg.embeds).toEqual([]);
+    // The website moved to another address: same button text, new links.
+    const edits = msg.edit.mock.calls.length;
+    ctx.websiteUrl = 'https://new.example';
+    await sync();
+    await sync();
+    expect(msg.edit).toHaveBeenCalledTimes(edits + 1);
+    expect(JSON.stringify(msg.components)).toContain('https://new.example/');
   });
 });
 

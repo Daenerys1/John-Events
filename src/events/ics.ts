@@ -46,17 +46,29 @@ export function fold(line: string): string {
   return out.join('\r\n ');
 }
 
+/** A subscribable feed: has a name and asks apps to re-fetch it. */
 export function buildIcs(calendarName: string, items: FeedItem[], now = Date.now()): string {
+  return calendar(items, now, [
+    `X-WR-CALNAME:${icsText(calendarName)}`,
+    // Hints for how often to re-fetch. Google ignores them and refreshes on its own schedule (hours).
+    'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
+    'X-PUBLISHED-TTL:PT1H',
+  ]);
+}
+
+/** One event to add once. Without the feed lines, so nothing in it asks to be subscribed to. */
+export function buildEventIcs(item: FeedItem, now = Date.now()): string {
+  return calendar([item], now, []);
+}
+
+function calendar(items: FeedItem[], now: number, feedLines: string[]): string {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//John-Events//Event bot//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
-    `X-WR-CALNAME:${icsText(calendarName)}`,
-    // Hints for how often to re-fetch. Google ignores them and refreshes on its own schedule (hours).
-    'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
-    'X-PUBLISHED-TTL:PT1H',
+    ...feedLines,
   ];
   for (const it of items) {
     lines.push(

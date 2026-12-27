@@ -269,10 +269,13 @@ export class Forum {
   }
 }
 
-/** What the rows of buttons and menus say, to spot a post drawn by an older version of the bot. */
+/**
+ * What the rows of buttons and menus say and which page they link to, to spot a post drawn by an older version of the
+ * bot or before the website's address changed. Query strings are left out in case Discord rewrites them.
+ */
 function buttonLabels(rows: readonly unknown[]): string {
-  const plain = JSON.parse(JSON.stringify(rows)) as { components?: { label?: string; placeholder?: string }[] }[];
-  return JSON.stringify(plain.map((r) => (r.components ?? []).map((c) => c.label ?? c.placeholder ?? '')));
+  const plain = JSON.parse(JSON.stringify(rows)) as { components?: { label?: string; placeholder?: string; url?: string }[] }[];
+  return JSON.stringify(plain.map((r) => (r.components ?? []).map((c) => [c.label ?? c.placeholder ?? '', c.url?.split('?')[0] ?? ''])));
 }
 
 function findTag(tags: GuildForumTag[], name: string) {

@@ -174,6 +174,8 @@ function SyncPopup({ close }: { close: () => void }) {
   }, [close]);
   const url = feeds?.[which] ?? '';
   const webcal = url.replace(/^https?:/, 'webcal:');
+  // Google answers "Unable to add calendar. Check the URL." to an https:// address here; it wants webcal://.
+  const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
   return (
     <div className="overlay" onClick={close}>
       <div className="card dialog" onClick={(x) => x.stopPropagation()} role="dialog" aria-label="Sync to my calendar">
@@ -199,7 +201,7 @@ function SyncPopup({ close }: { close: () => void }) {
         {feeds && (
           <>
             <div className="row">
-              <a className="button primary" href={`https://calendar.google.com/calendar/r?cid=${encodeURIComponent(url)}`} target="_blank" rel="noreferrer">
+              <a className="button primary" href={google} target="_blank" rel="noreferrer">
                 Add to Google Calendar
               </a>
               <a className="button" href={webcal}>

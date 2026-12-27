@@ -351,6 +351,35 @@ describe('calendar feeds and skipping', () => {
     expect(good.body.match(/BEGIN:VEVENT/g)).toHaveLength(1);
     expect((await ctx.app.inject({ url: `/ics/${ctx.e.id}/${eventIcsSig(secret, ctx.e.id + 1)}.ics` })).statusCode).toBe(404);
     expect((await ctx.app.inject({ url: `/ics/999/${eventIcsSig(secret, 999)}.ics` })).statusCode).toBe(404);
+    // Nothing in it asks a calendar app to subscribe.
+    expect(good.body).not.toMatch(/REFRESH-INTERVAL|X-PUBLISHED-TTL|X-WR-CALNAME/);
+  });
+
+  it('Add to Apple Calendar page, and buttons posted before it existed', async () => {
+    const { eventIcsSig } = await import('../src/web/session.js');
+    const sig = eventIcsSig(secret, ctx.e.id);
+    const page = await ctx.app.inject({ url: `/add/${ctx.e.id}/${sig}` });
+    expect(page.statusCode).toBe(200);
+    expect(page.headers['content-type']).toContain('text/html');
+    expect(page.body).toContain(`http://localhost:3000/ics/${ctx.e.id}/${sig}.ics?file=1`);
+    expect(page.body).toContain('calendar.google.com/calendar/render');
+    expect((await ctx.app.inject({ url: `/add/${ctx.e.id}/nope` })).statusCode).toBe(404);
+
+    const browser = { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' };
+    const old = await ctx.app.inject({ url: `/ics/${ctx.e.id}/${sig}.ics`, headers: browser });
+    expect(old.statusCode).toBe(302);
+    expect(old.headers.location).toBe(`http://localhost:3000/add/${ctx.e.id}/${sig}`);
+    const file = await ctx.app.inject({ url: `/ics/${ctx.e.id}/${sig}.ics?file=1`, headers: browser });
+    expect(file.headers['content-type']).toContain('text/calendar');
+  });
+
+  it('the Add to calendar page escapes what hosts type', async () => {
+    const { addPage } = await import('../src/web/addPage.js');
+    const item = { uid: 'x', startAt: Date.UTC(2027, 0, 2, 3), endAt: null, title: '<script>x</script>', description: '', location: '"><img src=x>', url: null, cancelled: false };
+    const html = addPage({ item, timezone: 'America/Los_Angeles', fileUrl: 'https://x/ics', googleUrl: 'https://g' });
+    expect(html).not.toContain('<script>x');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('Friday, January 1 at 7:00 PM PST');
   });
 
   it('role gate from the website: host only, known roles only', async () => {
