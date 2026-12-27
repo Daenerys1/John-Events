@@ -79,11 +79,13 @@ export function parseMgmtId(id: string): { action: MgmtAction; eventId: number }
 
 /*
  * Like the old bot: "Create an event" + "🌐 Advanced Settings" at the top of page 1 and the bottom of the last page,
- * then entries of text + 2 rows of buttons (5 + 1: Discord fits 5 in a row), "Page N of M" at the end. Components V2 allows 40 per message:
- * container 1 + 2 × (row of 2 = 3) + separators + 3 × (text + 2 rows = 9): 39 with one page, so there's no room for
- * another button per event.
+ * then entries of text + 2 rows of buttons (Discord fits 5 in a row), "Page N of M" at the end. Components V2 allows 40 per message:
+ * container 1 + 2 × (row of 2 = 3) + separators + 3 × (text + 2 rows = 9, or 10 with Remove photo). With one page
+ * holding both the top and bottom rows that can go over, and then the bottom one is left out.
  */
 const PER_PAGE = 3;
+const MAX_COMPONENTS = 40;
+const CREATE_ROW_COST = 4; // separator + row + 2 buttons
 /** Used by the Create an event button (not tied to an event). */
 export const NO_EVENT = 0;
 
@@ -144,13 +146,17 @@ export function managementPages(ctx: RenderCtx, upcoming: EventRow[], websiteUrl
       c.addActionRowComponents(...managementButtons(e, now));
     });
     c.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# Page ${p + 1} of ${total}`));
-    if (p === total - 1) c.addSeparatorComponents(sep()).addActionRowComponents(createRow(websiteUrl, 1));
+    if (p === total - 1 && countComponents(c.toJSON()) + CREATE_ROW_COST <= MAX_COMPONENTS) c.addSeparatorComponents(sep()).addActionRowComponents(createRow(websiteUrl, 1));
     pages.push(c);
   }
   return pages;
 }
 
-/** Edit / Photo / Repeat / Close signups / Cancel, then End while it's on, otherwise More…. */
+function countComponents(c: { components?: unknown[] }): number {
+  return 1 + (c.components ?? []).reduce<number>((n, x) => n + countComponents(x as { components?: unknown[] }), 0);
+}
+
+/** Edit / Photo / Remove photo (if it has one) / Repeat / Close signups, then End while it's on, otherwise More…, and Cancel. */
 function managementButtons(e: EventRow, now = Date.now()) {
   const repeat = new ButtonBuilder()
     .setCustomId(mgmtId('repeat', e.id))
@@ -160,17 +166,18 @@ function managementButtons(e: EventRow, now = Date.now()) {
   const first = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(mgmtId('edit', e.id)).setLabel('Edit').setStyle(ButtonStyle.Secondary),
     photoButton(e),
+    ...(e.imageHash ? [new ButtonBuilder().setCustomId(mgmtId('photo-remove', e.id)).setLabel('Remove photo').setStyle(ButtonStyle.Secondary)] : []),
     repeat,
     new ButtonBuilder()
       .setCustomId(mgmtId('signups', e.id))
       .setLabel(e.signupsOpen ? 'Close signups' : 'Open signups')
       .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(mgmtId('cancel', e.id)).setLabel('Cancel').setStyle(ButtonStyle.Danger),
   );
   const second = new ActionRowBuilder<ButtonBuilder>().addComponents(
     isLive(e, now)
       ? new ButtonBuilder().setCustomId(mgmtId('end', e.id)).setLabel('End').setStyle(ButtonStyle.Secondary)
       : new ButtonBuilder().setCustomId(mgmtId('more', e.id)).setLabel('More…').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(mgmtId('cancel', e.id)).setLabel('Cancel').setStyle(ButtonStyle.Danger),
   );
   return [first, second];
 }
@@ -395,15 +402,10 @@ export class Management {
                 : []),
             ),
             // Its own row: the first one can already hold Discord's max of 5 buttons.
-            ...(e.imageHash || mod
+            ...(mod
               ? [
                   new ActionRowBuilder<ButtonBuilder>().addComponents(
-                    ...(e.imageHash
-                      ? [new ButtonBuilder().setCustomId(mgmtId('photo-remove', e.id)).setLabel('Remove photo').setStyle(ButtonStyle.Secondary)]
-                      : []),
-                    ...(mod
-                      ? [new ButtonBuilder().setCustomId(mgmtId('host', e.id)).setLabel(e.hostId ? 'Change host' : 'Set host').setEmoji('👑').setStyle(ButtonStyle.Secondary)]
-                      : []),
+                    new ButtonBuilder().setCustomId(mgmtId('host', e.id)).setLabel(e.hostId ? 'Change host' : 'Set host').setEmoji('👑').setStyle(ButtonStyle.Secondary),
                   ),
                 ]
               : []),
@@ -421,6 +423,7 @@ export class Management {
       case 'photo':
         return i.showModal(this.photoModal(e));
       case 'photo-remove': {
+        if (!e.imageHash) return this.say(i, `${b(e.title)} has no photo.`);
         await i.deferReply({ flags: MessageFlags.Ephemeral });
         await this.actions.setPhoto(e, null, i.user.id, 'discord');
         return i.editReply(`Took the photo off ${b(e.title)}.`);

@@ -93,8 +93,8 @@ cover picked in Discord's event form shows up by itself (`image_hash` column, `p
 links that don't expire; no files stored). Shown as an embed under the forum starter / pinned roster and #new-events
 (needs Embed Links there), a thumbnail on #events (a photo costs 2 more components, so pages are filled by component
 count), and on top of the Details card. Hosts and mods change it (`EventActions.setPhoto`, 8 MB, JPG/PNG/GIF) with
-📷 Add a photo next to Edit on each event in #event-management (user, Dec 27: not tucked away in More…; Remove photo is
-in there) or under the "Made it" reply, or in the website's Photo card (which first shrinks it to a JPG).
+📷 Add a photo next to Edit on each event in #event-management with Remove photo beside it once there is one
+(user, Dec 27: neither tucked away in More…) or under the "Made it" reply, or in the website's Photo card (which first shrinks it to a JPG).
 The website shows it there, in the calendar pop-up, and as a thumbnail in the My events list (not in the calendar grid).
 
 **Pointing people to the website** (same day; members didn't know it exists): "🌐 See it on the website" button in the forum

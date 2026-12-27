@@ -32,8 +32,20 @@ describe('management panel', () => {
     const single = managementPages(ctx, store.upcoming().slice(0, 3), 'https://events.example')[0].toJSON();
     expect(count(single)).toBeLessThanOrEqual(40);
     const rows = (single.components as any[]).filter((c) => c.type === 1).map((r) => r.components.map((b: any) => b.label));
-    expect(rows[1]).toEqual(['Edit', 'Add a photo', 'Repeats weekly', 'Close signups', 'Cancel']);
-    expect(rows[2]).toEqual(['More…']);
+    expect(rows[1]).toEqual(['Edit', 'Add a photo', 'Repeats weekly', 'Close signups']);
+    expect(rows[2]).toEqual(['More…', 'Cancel']);
+    // Remove photo is right there once an event has one, and pages still fit with a photo on every event.
+    for (let n = 1; n <= 9; n++) {
+      const list = store.upcoming().slice(0, n).map((e) => ({ ...e, imageHash: 'abc' }));
+      const withPhotos = managementPages(ctx, list, 'https://events.example').map((p) => p.toJSON());
+      for (const p of withPhotos) expect(count(p)).toBeLessThanOrEqual(40);
+      const json = JSON.stringify(withPhotos);
+      expect(json.match(/mgmt:photo-remove:/g)).toHaveLength(n);
+      expect(json).toContain('mgmt:create:0');
+      if (n > 3) expect(json).toContain('mgmt:create:1');
+    }
+    const photoRow = (managementPages(ctx, [{ ...store.upcoming()[1], imageHash: 'abc' }])[0].toJSON().components as any[]).filter((c) => c.type === 1)[1];
+    expect(photoRow.components.map((x: any) => x.label)).toEqual(['Edit', 'Change photo', 'Remove photo', 'Repeat', 'Close signups']);
     const pages = managementPages(ctx, store.upcoming(), 'https://events.example');
     expect(pages).toHaveLength(3);
     for (const p of pages) expect(count(p.toJSON())).toBeLessThanOrEqual(40);
