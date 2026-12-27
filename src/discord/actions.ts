@@ -9,8 +9,9 @@ import { log } from '../util/log.js';
 import { boardDate, shortDate } from '../util/time.js';
 import { DEFAULT_LENGTH_HOURS } from '../util/parseWhen.js';
 import { MAX_ALLOWED_ROLES, allowedRoles, encodeAllowedRoles, orList } from '../events/gate.js';
-import { localDate, nextKeptOccurrence, upcomingDates, type Repeat } from '../events/recurrence.js';
+import { atDate, localDate, nextKeptOccurrence, upcomingDates, type Repeat } from '../events/recurrence.js';
 import { MENTIONS_PER_MESSAGE, withMentions } from './render.js';
+import type { DiscordSeries } from './series.js';
 
 /** A problem the person can fix (shown to them as is). */
 export class UserError extends Error {}
@@ -34,6 +35,10 @@ export interface Bridge {
   /** DM promoted people, add new Going people to the forum post, notify the host, redraw. */
   handleResult(event: EventRow, res: RsvpResult, userId?: string): Promise<void>;
   discordRecurs(event: EventRow): Promise<boolean>;
+  /** Discord's own repeat of this event, or null if it has none. Throws if Discord can't be asked. */
+  discordSeries(event: EventRow): Promise<DiscordSeries | null>;
+  /** Cancels one date of an event Discord repeats, or brings it back. `startAt` is that date's normal start. */
+  setDiscordSkip(event: EventRow, startAt: number, skip: boolean): Promise<void>;
   editDiscordEvent(event: EventRow, change: DiscordEdit): Promise<void>;
   refreshAll(): Promise<void>;
   /** Send to a channel or thread; resolves the new message's ID. Throws if it can't. */
@@ -246,38 +251,72 @@ export class EventActions {
   }
 
   /** The next dates of a repeating event, for the skip pickers (panel + website). */
-  datesFor(e: EventRow, count = 8) {
+  async datesFor(e: EventRow, count = 8) {
     if (!e.repeat) return [];
-    return upcomingDates(e.startAt, e.repeat as Repeat, this.config.timezone, this.store.skipsFor(e.id), count);
+    // If Discord can't be asked, our own idea of the dates is close enough to show; skipDate checks again.
+    const series = await this.bridge.discordSeries(e).catch(() => null);
+    return upcomingDates(e.startAt, series?.pattern ?? (e.repeat as Repeat), this.config.timezone, this.store.skipsFor(e.id), count);
   }
+
+  /** Skips being saved right now, and a counter of finished ones, so a sync never acts on a list read mid-skip. */
+  private skipping = 0;
+  private skipCount = 0;
 
   /**
    * Skip one date of a repeating event, or bring it back. Skipping the date it's on now moves the event to the next
    * kept date right away (signups stay); bringing back an earlier date moves it back.
+   * If Discord repeats the event itself, only that one date is cancelled there; the rest of the series isn't touched.
    */
   async skipDate(e: EventRow, date: string, skip: boolean, actorId: string, via: Via): Promise<EventRow> {
+    this.skipping++;
+    try {
+      return await this.doSkip(e, date, skip, actorId, via);
+    } finally {
+      this.skipping--;
+      this.skipCount++;
+    }
+  }
+
+  private async doSkip(e: EventRow, date: string, skip: boolean, actorId: string, via: Via): Promise<EventRow> {
     if (!e.repeat) throw new UserError('Only repeating events have dates to skip. Turn on Repeat first.');
     if (e.status !== 'scheduled' && e.status !== 'active') throw new UserError('This event is over.');
-    if (await this.bridge.discordRecurs(e)) {
-      throw new UserError('This event repeats using Discord’s own repeat setting. To skip a date, open it on Discord and cancel just that date.');
-    }
+    // Never guess here: treating a Discord series as our own repeat would move the whole series.
+    const series = await this.bridge.discordSeries(e).catch((err) => {
+      log.warn(`Couldn't read Discord event #${e.id}`, err);
+      throw new UserError('Nothing was changed: couldn’t reach Discord. Try again in a minute.');
+    });
     const tz = this.config.timezone;
+    const pattern = series?.pattern ?? (e.repeat as Repeat);
     const skips = this.store.skipsFor(e.id);
-    const d = upcomingDates(e.startAt, e.repeat as Repeat, tz, skips, 60).find((x) => x.date === date);
+    const d = upcomingDates(e.startAt, pattern, tz, skips, 60).find((x) => x.date === date);
     if (!d) throw new UserError('That isn’t one of the coming dates of this event.');
     if (d.skipped === skip) return e;
     const current = localDate(e.startAt, tz);
-    const length = e.endAt != null ? e.endAt - e.startAt : null;
+    if (skip && date === current && (e.status === 'active' || isLive(e))) {
+      throw new UserError('That date is happening right now. Use End instead.');
+    }
 
-    // Moves the Discord event first, and only saves if Discord took it.
-    const move = async (startAt: number) => {
-      const endAt = length != null ? startAt + length : null;
+    // Discord first, and only save if Discord took it.
+    if (series) {
       try {
-        await this.bridge.editDiscordEvent(e, { startAt, endAt });
+        await this.bridge.setDiscordSkip(e, d.startAt, skip);
       } catch (err) {
-        if (err instanceof UserError) throw err;
-        log.warn(`Couldn't move Discord event #${e.id}`, err);
-        throw new UserError('Nothing was changed: Discord refused to move the event. Check the bot has Manage Events.');
+        log.warn(`Couldn't ${skip ? 'cancel' : 'bring back'} ${date} of Discord event #${e.id}`, err);
+        throw new UserError(
+          `Nothing was changed: Discord refused to ${skip ? 'skip' : 'bring back'} that date. Check the bot has Manage Events.`,
+        );
+      }
+    }
+    const move = async (startAt: number) => {
+      const endAt = e.endAt != null ? startAt + (e.endAt - e.startAt) : null;
+      if (!series) {
+        try {
+          await this.bridge.editDiscordEvent(e, { startAt, endAt });
+        } catch (err) {
+          if (err instanceof UserError) throw err;
+          log.warn(`Couldn't move Discord event #${e.id}`, err);
+          throw new UserError('Nothing was changed: Discord refused to move the event. Check the bot has Manage Events.');
+        }
       }
       return this.store.rollTo(e.id, startAt, endAt);
     };
@@ -285,24 +324,70 @@ export class EventActions {
     let row = e;
     if (skip) {
       if (date === current) {
-        if (e.status === 'active' || isLive(e)) throw new UserError('That date is happening right now. Use End instead.');
-        const after = Math.max(Date.now(), e.startAt);
-        row = await move(nextKeptOccurrence(e.startAt, e.repeat as Repeat, tz, new Set([...skips, date]), after));
+        row = await move(nextKeptOccurrence(e.startAt, pattern, tz, new Set([...skips, date]), Math.max(Date.now(), e.startAt)));
       }
       this.store.setSkip(e.id, date, true);
       this.store.log(e.id, `skipped ${boardDate(d.startAt, tz)}`, via, actorId);
-      if (date === current && e.forumThreadId) {
-        await this.bridge
-          .send(e.forumThreadId, {
-            content: `📅 Skipping ${boardDate(d.startAt, tz)}. The next one is **${boardDate(row.startAt, tz)}**. You're still signed up.`,
-            allowedMentions: { parse: [] },
-          })
-          .catch((err) => log.warn(`Couldn't post the skip note for #${e.id}`, err));
-      }
+      if (date === current) await this.postSkipNote(e, row);
     } else {
       if (date < current && d.startAt > Date.now() && e.status === 'scheduled') row = await move(d.startAt);
       this.store.setSkip(e.id, date, false);
       this.store.log(e.id, `brought back ${boardDate(d.startAt, tz)}`, via, actorId);
+    }
+    await this.bridge.afterChange(row);
+    return row;
+  }
+
+  private async postSkipNote(before: EventRow, after: EventRow) {
+    if (!before.forumThreadId) return;
+    const tz = this.config.timezone;
+    await this.bridge
+      .send(before.forumThreadId, {
+        content: `📅 Skipping ${boardDate(before.startAt, tz)}. The next one is **${boardDate(after.startAt, tz)}**. You're still signed up.`,
+        allowedMentions: { parse: [] },
+      })
+      .catch((err) => log.warn(`Couldn't post the skip note for #${before.id}`, err));
+  }
+
+  /**
+   * Copies single dates cancelled (or brought back) on Discord itself onto our skips, so nobody is reminded of a
+   * cancelled date. Only for events Discord repeats. Returns the row as it is afterwards.
+   */
+  async syncDiscordSkips(event: EventRow): Promise<EventRow> {
+    if (this.skipping) return event;
+    const before = this.skipCount;
+    const series = await this.bridge.discordSeries(event);
+    // Someone skipped a date while we were reading: this list may be out of date. The next sync gets it.
+    if (this.skipping || before !== this.skipCount) return this.rsvp.getEvent(event.id) ?? event;
+    const e = this.rsvp.getEvent(event.id);
+    if (!e || !series?.exceptions || (e.status !== 'scheduled' && e.status !== 'active')) return e ?? event;
+
+    const tz = this.config.timezone;
+    const now = Date.now();
+    const today = localDate(now, tz);
+    const cancelled = new Set(series.exceptions.filter((x) => x.cancelled).map((x) => localDate(x.originalStartAt, tz)));
+    const known = this.store.skipsFor(e.id);
+    const added = [...cancelled].filter((d) => d >= today && !known.has(d)).sort();
+    const removed = [...known].filter((d) => d >= today && !cancelled.has(d)).sort();
+    if (!added.length && !removed.length) return e;
+    for (const [dates, skip] of [[added, true], [removed, false]] as const) {
+      for (const date of dates) {
+        this.store.setSkip(e.id, date, skip);
+        this.store.log(e.id, `${skip ? 'skipped' : 'brought back'} ${boardDate(atDate(date, e.startAt, tz), tz)}`, 'discord');
+      }
+    }
+
+    const roll = (startAt: number) => this.store.rollTo(e.id, startAt, e.endAt != null ? startAt + (e.endAt - e.startAt) : null);
+    const skips = this.store.skipsFor(e.id);
+    let row = e;
+    if (e.status === 'scheduled' && e.startAt > now) {
+      const current = localDate(e.startAt, tz);
+      const earlier = removed.map((d) => ({ d, at: atDate(d, e.startAt, tz) })).find((x) => x.d < current && x.at > now);
+      if (earlier) row = roll(earlier.at);
+      else if (skips.has(current)) {
+        row = roll(nextKeptOccurrence(e.startAt, series.pattern, tz, skips, e.startAt));
+        await this.postSkipNote(e, row);
+      }
     }
     await this.bridge.afterChange(row);
     return row;

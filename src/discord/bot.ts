@@ -8,6 +8,7 @@ import {
   GuildScheduledEventStatus,
   MessageFlags,
   Partials,
+  Routes,
   type ButtonInteraction,
   type StringSelectMenuInteraction,
   type MessageCreateOptions,
@@ -33,7 +34,8 @@ import { Management, isAdmin, isMod, managementPages } from './manage.js';
 import type { Directory, Member } from '../web/server.js';
 import { GoogleSheets } from '../google/sheets.js';
 import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit, type NewDiscordEvent } from './actions.js';
-import { repeatFromDiscord } from '../events/recurrence.js';
+import { localDate, nextKeptOccurrence, patternFromDiscord, repeatFromDiscord, type Pattern } from '../events/recurrence.js';
+import { parseSeries, type DiscordSeries, type RawScheduledEvent } from './series.js';
 import { boardPages, calendarRow, roleRow, newEventsMessage, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
 import { CALENDAR_HINT, ROLE_HINT, buttonReply, interestedDm, promotedDm } from './text.js';
 import { eventIcsSig } from '../web/session.js';
@@ -45,6 +47,7 @@ type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
 const NAME_REFRESH_MS = 15 * 60_000;
 /** How often potluck sheets are re-read for the thread's Potluck list. */
 const POTLUCK_SYNC_MS = 2 * 60_000;
+const SKIP_SYNC_MS = 5 * 60_000;
 
 export class EventBot {
   readonly client: Client;
@@ -85,6 +88,7 @@ export class EventBot {
     this.timers = new Timers(this.client, config, this.store, this.rsvp, this.ctx, {
       afterChange: (e) => this.afterChange(e),
       discordRecurs: (e) => this.discordRecurs(e),
+      discordPattern: async (e) => (await this.discordSeries(e).catch(() => null))?.pattern ?? null,
       moveDiscordEvent: (e, startAt, endAt) => this.editDiscordEvent(e, { startAt, endAt }),
       potluckReminder: (e) => this.actions.potluckReminder(e),
       resetPotluck: (e) => this.actions.resetPotluck(e),
@@ -93,6 +97,8 @@ export class EventBot {
       afterChange: (e) => this.afterChange(e),
       handleResult: (e, res, userId) => this.handleResult(e, res, userId),
       discordRecurs: (e) => this.discordRecurs(e),
+      discordSeries: (e) => this.discordSeries(e),
+      setDiscordSkip: (e, startAt, skip) => this.setDiscordSkip(e, startAt, skip),
       editDiscordEvent: (e, change) => this.editDiscordEvent(e, change),
       refreshAll: async () => {
         for (const e of this.store.upcoming()) await this.afterChange(e);
@@ -232,6 +238,8 @@ export class EventBot {
           const potluck = () => void this.actions.syncPotluckItems().catch((e) => log.error('Potluck sheet sync failed', e));
           potluck();
           setInterval(potluck, POTLUCK_SYNC_MS).unref();
+          // Dates cancelled on Discord normally arrive as they happen (below); this catches any that didn't.
+          setInterval(() => void this.syncAllSkips(), SKIP_SYNC_MS).unref();
         });
     });
 
@@ -245,6 +253,15 @@ export class EventBot {
     c.on(Events.GuildScheduledEventDelete, guard('eventDelete', (e) => this.onEventDelete(e)));
     c.on(Events.GuildScheduledEventUserAdd, guard('interestedAdd', (e, u) => this.onInterested(e, u)));
     c.on(Events.GuildScheduledEventUserRemove, guard('interestedRemove', (e, u) => this.onUninterested(e, u)));
+    // One date of a repeating event cancelled, moved or brought back. discord.js has no event for these.
+    c.on(
+      Events.Raw,
+      guard('eventException', async (packet: { t?: string | null; d?: { event_id?: string } | null }) => {
+        if (!packet.t?.startsWith('GUILD_SCHEDULED_EVENT_EXCEPTION_') || !packet.d?.event_id) return;
+        const row = this.rsvp.getEventByDiscordId(packet.d.event_id);
+        if (row) await this.actions.syncDiscordSkips(row);
+      }),
+    );
     c.on(
       Events.InteractionCreate,
       guard('interaction', async (i) => {
@@ -291,7 +308,11 @@ export class EventBot {
     if (!this.ours(e.guildId)) return;
     const existing = this.rsvp.getEventByDiscordId(e.id);
     if (!existing) return this.onEventCreate(e);
-    const { row, capChanged } = await this.applyDiscordUpdate(existing, toInfo(e));
+    const { row, capChanged } = await this.applyDiscordUpdate(
+      e.recurrenceRule ? await this.syncSkips(existing) : existing,
+      toInfo(e),
+      patternFromDiscord(e.recurrenceRule),
+    );
     // Host pressed "End event": archive now (#past-events line, finished tag / recurring reset) instead of hours later.
     const open = existing.status === 'scheduled' || existing.status === 'active';
     if (open && e.status === GuildScheduledEventStatus.Completed) {
@@ -303,7 +324,16 @@ export class EventBot {
   }
 
   /** Copies a Discord-side edit onto our row, archiving/resetting first if Discord rolled a recurring event on. */
-  private async applyDiscordUpdate(existing: EventRow, info: ScheduledEventInfo) {
+  private async applyDiscordUpdate(existing: EventRow, info: ScheduledEventInfo, pattern: Pattern | null) {
+    // Discord can keep a repeating event on a date that was skipped. We're on the next kept one.
+    if (pattern && info.startAt !== existing.startAt) {
+      const tz = this.config.timezone;
+      const skips = this.store.skipsFor(existing.id);
+      if (skips.has(localDate(info.startAt, tz))) {
+        const startAt = nextKeptOccurrence(info.startAt, pattern, tz, skips, info.startAt);
+        info = { ...info, startAt, endAt: info.endAt != null ? startAt + (info.endAt - info.startAt) : null };
+      }
+    }
     const open = existing.status === 'scheduled' || existing.status === 'active';
     // Host ended it on Discord: now is the end time (onEventUpdate then archives it right away).
     if (open && info.status === 'finished') {
@@ -618,6 +648,47 @@ export class EventBot {
     return !!d?.recurrenceRule;
   }
 
+  private async rawEventRoute(e: EventRow): Promise<`/${string}`> {
+    return Routes.guildScheduledEvent((await this.guild()).id, e.discordEventId);
+  }
+
+  private async discordSeries(e: EventRow): Promise<DiscordSeries | null> {
+    return parseSeries((await this.client.rest.get(await this.rawEventRoute(e))) as RawScheduledEvent);
+  }
+
+  /** Cancels one date of a Discord repeating event, or undoes that. The series and Interested marks aren't touched. */
+  private async setDiscordSkip(e: EventRow, startAt: number, skip: boolean) {
+    const route = `${await this.rawEventRoute(e)}/exceptions` as const;
+    const tz = this.config.timezone;
+    const series = await this.discordSeries(e);
+    const found = series?.exceptions?.find((x) => localDate(x.originalStartAt, tz) === localDate(startAt, tz));
+    if (skip) {
+      if (found?.cancelled) return;
+      if (found) await this.client.rest.patch(`${route}/${found.id}`, { body: { is_canceled: true } });
+      else {
+        await this.client.rest.post(route, {
+          body: { original_scheduled_start_time: new Date(startAt).toISOString(), is_canceled: true },
+        });
+      }
+    } else if (found?.cancelled) {
+      // A date that was also given its own time keeps that time.
+      if (found.retimed) await this.client.rest.patch(`${route}/${found.id}`, { body: { is_canceled: false } });
+      else await this.client.rest.delete(`${route}/${found.id}`);
+    }
+  }
+
+  /** Dates cancelled on Discord → our skips. A failed read never blocks the caller. */
+  private async syncSkips(e: EventRow): Promise<EventRow> {
+    return this.actions.syncDiscordSkips(e).catch((err) => {
+      log.warn(`Couldn't check "${e.title}" for skipped dates`, err);
+      return this.rsvp.getEvent(e.id) ?? e;
+    });
+  }
+
+  private async syncAllSkips() {
+    for (const e of this.store.upcoming()) if (e.repeat) await this.syncSkips(e);
+  }
+
   /** Pushes our changes to the Discord event (needs Manage Events). */
   private async editDiscordEvent(e: EventRow, change: DiscordEdit) {
     const g = await this.guild();
@@ -626,6 +697,16 @@ export class EventBot {
       if (d.status === GuildScheduledEventStatus.Scheduled) await d.setStatus(GuildScheduledEventStatus.Canceled);
       else if (d.status === GuildScheduledEventStatus.Active) await d.setStatus(GuildScheduledEventStatus.Completed);
       return;
+    }
+    // After a skip, Discord's series can still sit on an earlier date than ours: keep that distance, so an edit to the
+    // title or length doesn't drag the whole series along.
+    const behind = d.recurrenceRule && d.scheduledStartTimestamp != null ? d.scheduledStartTimestamp - e.startAt : 0;
+    if (behind) {
+      change = {
+        ...change,
+        ...(change.startAt !== undefined ? { startAt: change.startAt + behind } : {}),
+        ...(change.endAt != null ? { endAt: change.endAt + behind } : {}),
+      };
     }
     const movesStart = change.startAt !== undefined && change.startAt !== d.scheduledStartTimestamp;
     if (movesStart && d.status !== GuildScheduledEventStatus.Scheduled) throw new UserError(STARTED_TIME_LOCKED);
@@ -763,7 +844,8 @@ export class EventBot {
         row = await this.openForumPost(row);
         if (!firstRun && !isOver(row)) await this.postNewEvent(row);
       } else {
-        const { row: updated, capChanged } = await this.applyDiscordUpdate(row, toInfo(e));
+        if (e.recurrenceRule) row = await this.syncSkips(row);
+        const { row: updated, capChanged } = await this.applyDiscordUpdate(row, toInfo(e), patternFromDiscord(e.recurrenceRule));
         row = await this.openForumPost(updated);
         if (capChanged) await this.handleResult(row, { outcome: 'already', promoted: this.rsvp.promote(row), changed: true });
       }

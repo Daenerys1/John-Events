@@ -206,7 +206,12 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
      📅 Skip a date (multi-select of the next 10 dates, also brings skipped ones back), and "Coming dates" on the
      website. Skipping the current date moves the Discord event to the next kept date right away (signups stay, note
      in the forum post, reminders re-armed); bringing back an earlier date moves it back. Rollover jumps over skips
-     (`nextKeptOccurrence`). Refused for events that use Discord's own repeat rule (cancel that date on Discord).
+     (`nextKeptOccurrence`).
+   - Events that use **Discord's own repeat rule**: only that date is cancelled on Discord, through its "exceptions"
+     (`src/discord/series.ts`, `setDiscordSkip` in bot.ts; in Discord's OpenAPI spec but not its written docs or
+     discord.js). The series and Interested marks aren't touched. Dates cancelled on Discord itself are copied to our skips
+     (`EventActions.syncDiscordSkips`: on gateway event, on event update, at startup, every 5 minutes). Discord may keep
+     reporting a skipped date as the event's start, so `applyDiscordUpdate` moves it on and `editDiscordEvent` keeps the gap.
 
 10. ✅ Role gate (like Apollo's "allowed roles", `src/events/gate.ts`, `allowed_roles` column = comma list of role IDs):
     a person needs ANY one of the event's roles to Join / Maybe / take a sign-up role / sign up via Interested

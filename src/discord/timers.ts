@@ -1,7 +1,7 @@
 import { MessageFlags, type Client, type TextChannel } from 'discord.js';
 import type { Config } from '../config.js';
 import type { EventRow } from '../db/schema.js';
-import { nextKeptOccurrence, type Repeat } from '../events/recurrence.js';
+import { nextKeptOccurrence, type Pattern, type Repeat } from '../events/recurrence.js';
 import { endsAt, isLive, type EventStore } from '../events/store.js';
 import type { RsvpService } from '../rsvp/service.js';
 import { log } from '../util/log.js';
@@ -50,6 +50,8 @@ export interface TimerHooks {
   afterChange(event: EventRow): Promise<void>;
   /** Whether the Discord event has its own recurrence rule (then Discord moves the date, not us). */
   discordRecurs(event: EventRow): Promise<boolean>;
+  /** The exact dates of Discord's own repeat rule, if it has one. Optional (tests). */
+  discordPattern?(event: EventRow): Promise<Pattern | null>;
   /** Move the Discord event to a new time. */
   moveDiscordEvent(event: EventRow, startAt: number, endAt: number | null): Promise<void>;
   /** Post the potluck "bring something" reminder (marks it sent). */
@@ -256,7 +258,8 @@ export class Timers {
     if (discordNext) {
       ({ startAt, endAt } = discordNext);
     } else {
-      startAt = nextKeptOccurrence(e.startAt, e.repeat as Repeat, this.ctx.timezone, this.store.skipsFor(e.id));
+      const pattern = (await this.hooks.discordPattern?.(e)) ?? (e.repeat as Repeat);
+      startAt = nextKeptOccurrence(e.startAt, pattern, this.ctx.timezone, this.store.skipsFor(e.id));
       endAt = length != null ? startAt + length : null;
     }
 

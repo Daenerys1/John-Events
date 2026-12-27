@@ -265,14 +265,12 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         repeat: e.repeat,
         discordRepeats,
         allowedRoles: allowed,
-        dates: discordRepeats
-          ? []
-          : actions.datesFor(e, 8).map((d) => ({
-              date: d.date,
-              startAt: d.startAt,
-              label: DateTime.fromMillis(d.startAt, { zone: tz }).toFormat('ccc, LLL d · h:mm a'),
-              skipped: d.skipped,
-            })),
+        dates: (await actions.datesFor(e, 8)).map((d) => ({
+          date: d.date,
+          startAt: d.startAt,
+          label: DateTime.fromMillis(d.startAt, { zone: tz }).toFormat('ccc, LLL d · h:mm a'),
+          skipped: d.skipped,
+        })),
         signupsOpen: e.signupsOpen,
         status: e.status,
         notifyHost: e.notifyHost,

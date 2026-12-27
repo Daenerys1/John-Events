@@ -387,7 +387,7 @@ export class Management {
         return i.showModal(this.namesModal(e));
       case 'skip':
         if (!e.repeat) return this.say(i, `${b(e.title)} doesn't repeat, so there's no date to skip. Use Cancel instead.`);
-        return i.showModal(this.skipModal(e));
+        return i.showModal(await this.skipModal(e));
     }
   }
 
@@ -439,9 +439,9 @@ export class Management {
       );
   }
 
-  private skipModal(e: EventRow) {
+  private async skipModal(e: EventRow) {
     const tz = this.ctx.timezone;
-    const options = this.actions.datesFor(e, 10).map((d) =>
+    const options = (await this.actions.datesFor(e, 10)).map((d) =>
       d.skipped
         ? { label: `Bring back ${boardDate(d.startAt, tz)} (skipped)`, value: `unskip:${d.date}` }
         : { label: `Skip ${boardDate(d.startAt, tz)}`, value: `skip:${d.date}` },
