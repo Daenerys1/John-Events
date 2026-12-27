@@ -253,6 +253,10 @@ export class EventStore {
     return this.db.update(events).set({ forumThreadId: threadId }).where(eq(events.id, id)).returning().get();
   }
 
+  setForumRoster(id: number, messageId: string) {
+    this.db.update(events).set({ forumRosterMessageId: messageId }).where(eq(events.id, id)).run();
+  }
+
   setNewEventsMessage(id: number, messageId: string) {
     this.db.update(events).set({ newEventsMessageId: messageId }).where(eq(events.id, id)).run();
   }

@@ -1,8 +1,10 @@
 import {
   ChannelType,
+  MessageFlags,
   type Client,
   type ForumChannel,
   type GuildForumTag,
+  type Message,
   type ThreadChannel,
 } from 'discord.js';
 import type { EventRow } from '../db/schema.js';
@@ -10,6 +12,7 @@ import type { EventStore } from '../events/store.js';
 import { log } from '../util/log.js';
 import { escapeMarkdown } from 'discord.js';
 import { shortDate } from '../util/time.js';
+import { OLD_POST_INTRO } from './text.js';
 import { forumButtons, forumStarter, forumThreadName, type RenderCtx } from './render.js';
 
 export type ForumTagName = 'open' | 'full' | 'finished' | 'cancelled';
@@ -179,16 +182,42 @@ export class Forum {
       if (Object.keys(edits).length) await thread.edit(edits);
 
       const starter = await thread.fetchStarterMessage().catch(() => null);
-      const content = forumStarter(this.ctx, fresh);
       const components = forumButtons(fresh, this.ctx);
-      const buttonsChanged = starter ? starter.components.length !== components.length : false;
-      if (starter && starter.author.id === this.client.user?.id && (starter.content !== content || buttonsChanged)) {
-        await starter.edit({ content, components, allowedMentions: { parse: [] } });
+      if (starter && starter.author.id !== this.client.user?.id) {
+        await this.syncOldPost(thread, fresh, components);
+        return;
       }
+      if (starter) await this.redraw(thread, starter, forumStarter(this.ctx, fresh), components);
     });
   }
 
   // ---- internals ----
+
+  /**
+   * A post the old bot made: its first message is out of reach, so we keep our own roster with working buttons and pin
+   * it. Posted once, silently, and only for events that haven't started (a repeating one gets it at its next date).
+   * If someone deletes it, it stays gone.
+   */
+  private async syncOldPost(thread: ThreadChannel, event: EventRow, components: ReturnType<typeof forumButtons>) {
+    const content = forumStarter(this.ctx, event, OLD_POST_INTRO);
+    if (event.forumRosterMessageId) {
+      const msg = await thread.messages.fetch(event.forumRosterMessageId).catch(() => null);
+      if (msg) await this.redraw(thread, msg, content, components);
+      return;
+    }
+    if (event.status !== 'scheduled' || event.startAt <= Date.now()) return;
+    if (thread.archived) await thread.setArchived(false);
+    const msg = await thread.send({ content, components, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressNotifications });
+    this.store.setForumRoster(event.id, msg.id);
+    await msg.pin().catch((e) => log.warn(`Couldn't pin the roster in forum post ${thread.id} (bot needs Pin Messages)`, e));
+    log.info(`Posted the roster in the old forum post for "${event.title}"`);
+  }
+
+  private async redraw(thread: ThreadChannel, msg: Message, content: string, components: ReturnType<typeof forumButtons>) {
+    if (msg.content === content && msg.components.length === components.length) return;
+    if (thread.archived) await thread.setArchived(false); // messages in an archived post can't be edited
+    await msg.edit({ content, components, allowedMentions: { parse: [] } });
+  }
 
   private enqueue(eventId: number, job: () => Promise<void>) {
     const prev = this.queues.get(eventId) ?? Promise.resolve();
