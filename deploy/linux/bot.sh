@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Day-to-day control of John-Events on a Linux server (after setup.sh). Installed as the `john-events` command:
-#   john-events status | logs | start | stop | restart | update | backup | domain <name> | uninstall
+#   john-events status | logs | start | stop | restart | update | backup | domain <name> | import-old [apply] | uninstall
 . "$(dirname "$(readlink -f "$0")")/common.sh"
 
 cmd="${1:-status}"
@@ -66,6 +66,19 @@ case "$cmd" in
     warn "Add https://$d/auth/callback in the Discord Developer Portal (your app > OAuth2 > Redirects), or website login fails."
     warn "Anyone who synced their calendar (📲 Sync to my calendar) needs to sync again: the old link stops working."
     ;;
+  import-old)
+    # One-time: copy hosts and signups from the old Event-Manager bot's posts. Without "apply" it only shows them.
+    require_root
+    shift
+    if [ "${1:-}" = apply ]; then
+      systemctl stop "$SERVICE"
+      as_bot npm run --silent import-old -- "$@" || fail "Import stopped (see above). The bot is off; john-events start turns it on."
+      systemctl start "$SERVICE"
+      ok "Bot started"
+    else
+      as_bot npm run --silent import-old -- "$@" || fail "Nothing was changed (see above)."
+    fi
+    ;;
   uninstall)
     require_root
     systemctl disable --now "$SERVICE" 2>/dev/null || true
@@ -73,5 +86,5 @@ case "$cmd" in
     systemctl daemon-reload
     ok "Stopped and removed from startup. $ROOT (with .env, data and backups) is untouched."
     ;;
-  *) fail "Unknown command '$cmd'. Use: status | logs | start | stop | restart | update | backup | domain <name> | uninstall" ;;
+  *) fail "Unknown command '$cmd'. Use: status | logs | start | stop | restart | update | backup | domain <name> | import-old [apply] | uninstall" ;;
 esac

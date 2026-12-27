@@ -239,6 +239,16 @@ both ways (newest 14 zips kept on the server). `deploy/windows/server-backup.ps1
 on the user's own PC instead of paying for Hetzner Backups: an hourly per-user scheduled task that, once a day, runs
 `john-events backup` over SSH and downloads the zip to `~\John-Events-Backups` (30 kept; popup after 3 days without one).
 
+## Moving from the old bot (one-time)
+
+`john-events import-old` previews and `john-events import-old apply` (stops the bot, backs up, imports, starts it) copies
+hosts, Going / Maybe / Waitlist, limits, closed signups and clean titles from the old Event-Manager bot's posts
+(`scripts/import-old-bot.ts`, logic in `src/import/oldBot.ts`). It needs the **Message Content Intent** switched on in the
+Developer Portal (can go off again after). IDs come from the mentions in each old forum post; Maybes are only short names in
+the old #event-management list, resolved by lining up both Going lists, else left out and reported (`--name "Name=ID"`).
+Sends nothing; Interested people not on the old list go to `opt_outs`; due reminders are marked sent. An event is
+imported once (its Log says so); `--again` redoes it and overwrites signups made since.
+
 ## Code map
 
 - `src/index.ts` entry. `src/config.ts` env. `src/db/backup.ts` daily backups. `deploy/windows/` hosting scripts.

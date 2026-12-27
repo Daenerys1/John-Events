@@ -826,7 +826,7 @@ function toStatus(s: GuildScheduledEventStatus): EventStatus {
   }
 }
 
-function toInfo(e: GuildScheduledEvent): ScheduledEventInfo {
+export function toInfo(e: GuildScheduledEvent): ScheduledEventInfo {
   const location =
     e.entityType === GuildScheduledEventEntityType.External
       ? (e.entityMetadata?.location ?? '')
