@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, api, type EventSummary, type Me } from './api';
 import { Calendar } from './Calendar';
 import { EventPage } from './EventPage';
-import { ThemeToggle } from './theme';
+import { ProfileMenu } from './ProfileMenu';
 
 /** Tiny router: "/", "/events", "/events/:id", "/calendar". */
 function usePath(): [string, (to: string) => void] {
@@ -58,32 +58,19 @@ export function App() {
         <a
           className="brand"
           href="/events"
+          aria-label="Events"
           onClick={(e) => {
             e.preventDefault();
             go('/events');
           }}
         >
-          🗓️ Events
+          🗓️ <span className="brand-name">Events</span>
         </a>
         <nav className="nav">
           {link('/calendar', 'Calendar', onCalendar)}
           {link('/events', me.isMod ? 'All events' : 'My events', !onCalendar)}
         </nav>
-        <div className="who">
-          <ThemeToggle />
-          {me.avatarUrl && <img src={me.avatarUrl} alt="" />}
-          <span>{me.name}</span>
-          {me.isMod && <span className="badge">MOD</span>}
-          <button
-            className="link"
-            onClick={async () => {
-              await api.logout();
-              location.href = '/';
-            }}
-          >
-            Sign out
-          </button>
-        </div>
+        <ProfileMenu me={me} />
       </header>
       <main className="page">
         {eventId ? <EventPage id={Number(eventId)} go={go} /> : onCalendar ? <Calendar go={go} /> : <EventList me={me} go={go} />}

@@ -94,7 +94,7 @@ links that don't expire; no files stored). Shown as an embed under the forum sta
 (needs Embed Links there), a thumbnail on #events (a photo costs 2 more components, so pages are filled by component
 count), and on top of the Details card. Hosts and mods change it (`EventActions.setPhoto`, 8 MB, JPG/PNG/GIF) with
 📷 Add a photo next to Edit on each event in #event-management with Remove photo beside it once there is one
-(user, Dec 27: neither tucked away in More…) or under the "Made it" reply, or in the website's Photo card (which first shrinks it to a JPG).
+(user, Dec 27: neither tucked away in More…) or under the "Made it" reply, or in the website's Event details (Add / Change / Remove photo, which first shrinks it to a JPG).
 The website shows it there, in the calendar pop-up, and as a thumbnail in the My events list (not in the calendar grid).
 
 **Pointing people to the website** (same day; members didn't know it exists): "🌐 See it on the website" button in the forum
@@ -116,6 +116,12 @@ hide a command from everyone but one person, so it's hidden behind a permission 
 don't see it, other mods may, and get a refusal. Pings only the person replied to. Each use is logged with a link.
 
 ## Settings website (v1: settings only)
+
+**Look** (user, Dec 28): most people open it on a phone and aren't technical, so clarity beats minimalism. Keep the pure black
+background, the green On / grey Off buttons with words, the full settings descriptions, and one scrolling page (no extra tabs).
+No stat cards, gradients or dashboard styling. Theme switch (with its words) and Sign out are in the header's profile menu;
+the Log is closed until tapped; dates are split into day / time / "Ends the next day" by `web/src/when.ts`. Things people tap are
+at least 44px tall on phones.
 
 Discord OAuth login scoped to the one server, a My events list (admins see everything), and a settings page per event:
 - Details (pencil to edit): Title, Picture, When (date, time, tz), Where (+ map link), RSVP limit (cap or "No limit"),

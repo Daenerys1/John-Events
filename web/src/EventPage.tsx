@@ -3,6 +3,7 @@ import { ApiError, api, type Detail, type Person, type SendReport } from './api'
 import { shrinkPhoto } from './photo';
 import { StatusBadge } from './App';
 import { RichText } from './richText';
+import { whenLines } from './when';
 
 type Run = <T>(fn: () => Promise<T>, done?: (r: T) => string | void) => Promise<void>;
 
@@ -40,9 +41,9 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
   return (
     <div className={busy ? 'busy' : ''}>
       <button className="link back" onClick={() => go('/events')}>
-        ← My events
+        ← {d.me.isMod ? 'All events' : 'My events'}
       </button>
-      <div className="row spread">
+      <div className="row spread event-head">
         <h1>{e.title}</h1>
         <StatusBadge status={e.status} signupsOpen={e.signupsOpen} />
       </div>
@@ -60,7 +61,7 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
 
       <div className="grid">
         <div className="col">
-          <Photo d={d} run={run} live={live} />
+          {e.photoUrl && <img className="photo banner" src={e.photoUrl} alt="" />}
           <Details d={d} run={run} live={live} />
           {live && e.repeat && e.dates.length > 0 && <Dates d={d} run={run} />}
           <Roster d={d} run={run} />
@@ -79,7 +80,7 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
 function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
     <section className="card">
-      <div className="row spread">
+      <div className="row spread card-head">
         <h2>{title}</h2>
         {right}
       </div>
@@ -90,39 +91,22 @@ function Section({ title, children, right }: { title: string; children: ReactNod
 
 // ------------------------------------------------------------------ photo
 
-/** The Discord event's cover image, also shown in the bot's posts. */
-function Photo({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
-  const e = d.event;
-  if (!live && !e.photoUrl) return null;
+/** Picks a photo for the event: it becomes the Discord event's cover image, also shown in the bot's posts. */
+function PhotoButton({ id, run, label }: { id: number; run: Run; label: string }) {
   return (
-    <Section title="Photo">
-      {e.photoUrl && <img className="photo" src={e.photoUrl} alt="" />}
-      {live && (
-        <>
-          <p className="muted small">Shows on the Discord event, #events, #new-events and the event thread. Wide ones look best.</p>
-          <div className="row">
-            <label className="button">
-              📷 {e.photoUrl ? 'Change photo' : 'Add a photo'}
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden-file"
-                onChange={(x) => {
-                  const file = x.target.files?.[0];
-                  x.target.value = ''; // so picking the same file again still counts
-                  if (file) void run(async () => api.setPhoto(e.id, await shrinkPhoto(file)), () => 'Photo saved. Discord shows it too.');
-                }}
-              />
-            </label>
-            {e.photoUrl && (
-              <button className="link" onClick={() => run(() => api.removePhoto(e.id), () => 'Photo removed.')}>
-                Remove
-              </button>
-            )}
-          </div>
-        </>
-      )}
-    </Section>
+    <label className="button">
+      📷 {label}
+      <input
+        type="file"
+        accept="image/*"
+        className="hidden-file"
+        onChange={(x) => {
+          const file = x.target.files?.[0];
+          x.target.value = ''; // so picking the same file again still counts
+          if (file) void run(async () => api.setPhoto(id, await shrinkPhoto(file)), () => 'Photo saved. Discord shows it too.');
+        }}
+      />
+    </label>
   );
 }
 
@@ -220,6 +204,7 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
     );
   }
 
+  const when = whenLines(e.startAt, e.endAt, e.timezone);
   return (
     <Section
       title="Event details"
@@ -233,7 +218,21 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
     >
       <dl className="details">
         <dt>When</dt>
-        <dd>{e.when}</dd>
+        <dd>
+          <strong className="when-day">{when.day}</strong>
+          <div>{when.time}</div>
+          {when.ends && <div className="muted">{when.ends}</div>}
+        </dd>
+        <dt>Where</dt>
+        <dd>
+          {e.location || <span className="muted">not set</span>}
+          {e.mapUrl && (
+            <>
+              {' '}
+              · <a href={e.mapUrl}>Map</a>
+            </>
+          )}
+        </dd>
         <dt>Host</dt>
         <dd>
           {e.host ? e.host.name : <span className="muted">nobody yet</span>}
@@ -256,16 +255,6 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
             />
           )}
         </dd>
-        <dt>Where</dt>
-        <dd>
-          {e.location || <span className="muted">not set</span>}
-          {e.mapUrl && (
-            <>
-              {' '}
-              · <a href={e.mapUrl}>Map</a>
-            </>
-          )}
-        </dd>
         <dt>RSVP limit</dt>
         <dd>
           {e.effectiveCap ?? 'No limit'}
@@ -273,9 +262,24 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
         </dd>
         <dt>Repeats</dt>
         <dd>{e.repeat ?? 'does not repeat'}</dd>
-        <dt>About</dt>
-        <dd className="pre">{e.about ? <RichText text={e.about} threadUrl={e.forumUrl} /> : <span className="muted">nothing yet</span>}</dd>
       </dl>
+      <div className="about">
+        <h3>About</h3>
+        {e.about ? (
+          <div className="pre">
+            <RichText text={e.about} threadUrl={e.forumUrl} />
+          </div>
+        ) : (
+          <p className="muted">nothing yet</p>
+        )}
+      </div>
+      {live && (
+        <div className="add-photo">
+          <PhotoButton id={e.id} run={run} label={e.photoUrl ? 'Change photo' : 'Add photo'} />
+          {e.photoUrl && <button onClick={() => run(() => api.removePhoto(e.id), () => 'Photo removed.')}>Remove photo</button>}
+          <span className="muted small">Shows on the Discord event, #events, #new-events and the event thread. Wide ones look best.</span>
+        </div>
+      )}
     </Section>
   );
 }
@@ -434,9 +438,15 @@ function Settings({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
       )}
       <Gate d={d} run={run} />
       {live && (
-        <button className="danger wide" onClick={() => setCancelling(true)}>
-          Cancel event
-        </button>
+        <div className="toggle-row">
+          <div className="grow">
+            <div>Cancel this event</div>
+            <div className="muted small">Asks you to confirm first. Everyone signed up gets tagged in the forum post.</div>
+          </div>
+          <button className="danger-quiet" onClick={() => setCancelling(true)}>
+            Cancel event
+          </button>
+        </div>
       )}
 
       {confirmRolesOff && (
@@ -491,7 +501,7 @@ function Dialog(p: { text: string; okText?: string; danger?: boolean; children?:
         <p>{p.text}</p>
         {p.children}
         <div className="row end">
-          <button onClick={p.onCancel}>Cancel</button>
+          <button onClick={p.onCancel}>Never mind</button>
           <button className={p.danger ? 'danger' : 'primary'} onClick={p.onOk}>
             {p.okText ?? 'Go ahead'}
           </button>
@@ -536,7 +546,7 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
             <span className="grow">
               {p.confirmed && !p.isHost && <span title="Confirmed they're still coming">✅ </span>}
               {p.name} {p.isHost && <span className="badge">HOST</span>}
-              {d.me.isAdmin && p.name !== p.serverName && <span className="muted small"> (server name: {p.serverName})</span>}
+              {d.me.isAdmin && p.name !== p.serverName && <div className="muted small">server name: {p.serverName}</div>}
             </span>
             {d.me.isAdmin && (
               <button
@@ -779,7 +789,7 @@ function MessagePeople({ d, run }: { d: Detail; run: Run }) {
 
   const audience = (
     <div className="audience">
-      <div>
+      <div className="to">
         To: <strong>Going</strong>{' '}
         <label className="inline">
           <input type="checkbox" checked={maybe} onChange={(x) => setMaybe(x.target.checked)} /> add Maybe
@@ -793,11 +803,11 @@ function MessagePeople({ d, run }: { d: Detail; run: Run }) {
             : 'Nobody is signed up yet, so it’ll post in the forum without tagging anyone.'}
         </p>
       )}
-      <div>
-        How:{' '}
+      <div className="how">
+        How:
         <label className="inline">
           <input type="radio" disabled={!e.forumUrl} checked={how === 'forum'} onChange={() => setHow('forum')} /> in the forum post, with pings
-        </label>{' '}
+        </label>
         <label className="inline">
           <input type="radio" checked={how === 'dm'} onChange={() => setHow('dm')} /> a private DM to each person
         </label>
@@ -843,17 +853,9 @@ function MessagePeople({ d, run }: { d: Detail; run: Run }) {
           <div className="muted small right">
             {text.length}/{d.limits.messageText}
           </div>
-          <label>
-            Images <span className="muted">(up to {d.limits.images}, 8 MB total, JPEG, PNG, GIF or WebP)</span>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/gif,image/webp"
-              multiple
-              onChange={(x) => setFiles(Array.from(x.target.files ?? []).slice(0, d.limits.images))}
-            />
-          </label>
+          <Attachments files={files} setFiles={setFiles} limits={d.limits} />
           {audience}
-          <button className="primary" type="submit" disabled={nobody}>
+          <button className="primary" type="submit" disabled={nobody || totalSize(files) > d.limits.imageBytes}>
             Send
           </button>
         </form>
@@ -910,23 +912,87 @@ function MessagePeople({ d, run }: { d: Detail; run: Run }) {
   );
 }
 
+const totalSize = (files: File[]) => files.reduce((n, f) => n + f.size, 0);
+
+/** Pictures for a message: a normal-looking button, then what was picked with a way to take each one off. */
+function Attachments({ files, setFiles, limits }: { files: File[]; setFiles: (f: File[]) => void; limits: Detail['limits'] }) {
+  const [left, setLeft] = useState(0);
+  const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
+  const total = totalSize(files);
+  const full = files.length >= limits.images;
+  return (
+    <div className="attachments">
+      <div className="row">
+        <label className={`button ${full ? 'off' : ''}`}>
+          📎 Add images
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/gif,image/webp"
+            multiple
+            disabled={full}
+            className="hidden-file"
+            onChange={(x) => {
+              const all = [...files, ...Array.from(x.target.files ?? [])];
+              x.target.value = ''; // so an image that was taken off can be picked again
+              setFiles(all.slice(0, limits.images));
+              setLeft(Math.max(0, all.length - limits.images));
+            }}
+          />
+        </label>
+        <span className="muted small grow">Up to {limits.images}, 8 MB total. JPEG, PNG, GIF or WebP.</span>
+      </div>
+      {files.length > 0 && (
+        <ul className="people">
+          {files.map((f, i) => (
+            <li key={`${i}-${f.name}`}>
+              <span className="file-name">{f.name}</span>
+              <span className="file-size muted small nowrap">{mb(f.size)} MB</span>
+              <button
+                type="button"
+                className="link small"
+                aria-label={`Remove ${f.name}`}
+                onClick={() => {
+                  setFiles(files.filter((_, j) => j !== i));
+                  setLeft(0);
+                }}
+              >
+                remove
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {left > 0 && files.length > 0 && (
+        <p className="error small">
+          Only {limits.images} fit in one message, so {left} {left === 1 ? 'was' : 'were'} left out.
+        </p>
+      )}
+      {total > limits.imageBytes && <p className="error small">These add up to {mb(total)} MB. Remove some to get to 8 MB or less.</p>}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ log
 
 function Log({ d }: { d: Detail }) {
   return (
-    <Section title={`Log (${d.log.length})`}>
-      <table className="log">
-        <tbody>
-          {d.log.map((l, i) => (
-            <tr key={i}>
-              <td className="muted nowrap">{new Date(l.at).toLocaleString('en-US', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</td>
-              <td>
-                <strong>{l.who}</strong> {l.action} <span className="muted">({l.via})</span>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Section>
+    <details className="card log">
+      <summary>
+        <h2>Log ({d.log.length})</h2>
+        <span className="muted small">Who joined, left or changed something</span>
+      </summary>
+      <ul className="people">
+        {d.log.map((l, i) => (
+          <li key={i}>
+            <div>
+              <strong>{l.who}</strong> {l.action} <span className="muted">({l.via})</span>
+              <div className="muted small">
+                {new Date(l.at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }

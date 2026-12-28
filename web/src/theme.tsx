@@ -23,7 +23,6 @@ export function ThemeToggle() {
   const next: Theme = theme === 'dark' ? 'light' : 'dark';
   return (
     <button
-      className="theme-toggle"
       onClick={() => {
         apply(next);
         setTheme(next);
