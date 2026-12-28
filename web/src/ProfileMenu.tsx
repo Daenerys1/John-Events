@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, type Me } from './api';
 import { ThemeToggle } from './theme';
+import { useDismiss } from './useDismiss';
 
 /** Your picture in the header; opens the theme switch and Sign out. */
 export function ProfileMenu({ me }: { me: Me }) {
@@ -8,23 +9,7 @@ export function ProfileMenu({ me }: { me: Me }) {
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      setOpen(false);
-      button.current?.focus();
-    };
-    addEventListener('pointerdown', onDown);
-    addEventListener('keydown', onKey);
-    return () => {
-      removeEventListener('pointerdown', onDown);
-      removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  useDismiss(open, () => setOpen(false), box, button);
 
   return (
     <div className="profile" ref={box}>
@@ -34,7 +19,7 @@ export function ProfileMenu({ me }: { me: Me }) {
         <span aria-hidden="true">▾</span>
       </button>
       {open && (
-        <div className="profile-menu">
+        <div className="menu">
           <div className="profile-who">
             <strong>{me.name}</strong> {me.isMod && <span className="badge">MOD</span>}
           </div>

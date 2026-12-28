@@ -162,6 +162,8 @@ export const api = {
   feeds: () => call<{ mine: string; all: string }>('GET', '/api/feeds'),
   cancel: (id: number, message: string) => call<Detail & { report: SendReport | null }>('POST', `/api/events/${id}/cancel`, { message }),
   addPerson: (id: number, userId: string) => call<Detail & { outcome: string }>('POST', `/api/events/${id}/people`, { userId }),
+  /** From the waitlist to Going, even if that goes over the limit. */
+  letIn: (id: number, userId: string) => call<Detail>('POST', `/api/events/${id}/people/${userId}/let-in`),
   removePerson: (id: number, userId: string) => call<Detail & { outcome: string }>('DELETE', `/api/events/${id}/people/${userId}`),
   members: (q: string) => call<{ id: string; name: string; avatarUrl: string | null }[]>('GET', `/api/members?q=${encodeURIComponent(q)}`),
   message: (id: number, form: FormData) => call<{ report: SendReport }>('POST', `/api/events/${id}/message`, form),

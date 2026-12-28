@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, type Detail, type Person, type SendReport } from './api';
 import { shrinkPhoto } from './photo';
 import { StatusBadge } from './App';
 import { RichText } from './richText';
+import { useDismiss } from './useDismiss';
 import { whenLines } from './when';
 
 type Run = <T>(fn: () => Promise<T>, done?: (r: T) => string | void) => Promise<void>;
@@ -56,15 +57,14 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
           </>
         )}
       </p>
-      {error && <p className="error">{error}</p>}
-      {notice && <p className="notice">{notice}</p>}
+      <Toast error={error} notice={notice} close={() => (setError(''), setNotice(''))} />
 
       <div className="grid">
         <div className="col">
-          {e.photoUrl && <img className="photo banner" src={e.photoUrl} alt="" />}
+          <Banner d={d} run={run} live={live} />
           <Details d={d} run={run} live={live} />
           {live && e.repeat && e.dates.length > 0 && <Dates d={d} run={run} />}
-          <Roster d={d} run={run} />
+          <Roster d={d} run={run} live={live} />
           {e.rolesEnabled && <Roles d={d} run={run} />}
           <MessagePeople d={d} run={run} />
         </div>
@@ -73,6 +73,27 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
           <Log d={d} />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** What just happened, pinned to the bottom of the screen so it's seen wherever the page is scrolled. */
+function Toast({ error, notice, close }: { error: string; notice: string; close: () => void }) {
+  useEffect(() => {
+    if (!notice || error) return; // problems stay until they're closed
+    const t = setTimeout(close, 6000);
+    return () => clearTimeout(t);
+  }, [error, notice]);
+  return (
+    <div className="toast-spot" role="status">
+      {(error || notice) && (
+        <div className={`toast ${error ? 'bad' : ''}`}>
+          <span className="grow">{error || notice}</span>
+          <button className="link" onClick={close} aria-label="Close">
+            ✕
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -91,8 +112,41 @@ function Section({ title, children, right }: { title: string; children: ReactNod
 
 // ------------------------------------------------------------------ photo
 
+/** The photo, with one Edit button on it. Tapping the photo opens the same choices. */
+function Banner({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
+  const e = d.event;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useDismiss(open, () => setOpen(false), box, button);
+  if (!e.photoUrl) return null;
+  if (!live) return <img className="photo banner" src={e.photoUrl} alt="" />;
+  return (
+    <div className="banner" ref={box}>
+      <img className="photo tappable" src={e.photoUrl} alt="" onClick={() => setOpen(!open)} />
+      <button ref={button} className="banner-edit" aria-expanded={open} onClick={() => setOpen(!open)}>
+        ✏️ Edit photo
+      </button>
+      {open && (
+        <div className="menu">
+          <PhotoButton id={e.id} run={run} label="Change photo" onPicked={() => setOpen(false)} />
+          <button
+            className="danger-quiet"
+            onClick={() => {
+              setOpen(false);
+              void run(() => api.removePhoto(e.id), () => 'Photo deleted.');
+            }}
+          >
+            🗑️ Delete photo
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Picks a photo for the event: it becomes the Discord event's cover image, also shown in the bot's posts. */
-function PhotoButton({ id, run, label }: { id: number; run: Run; label: string }) {
+function PhotoButton({ id, run, label, onPicked }: { id: number; run: Run; label: string; onPicked?: () => void }) {
   return (
     <label className="button">
       📷 {label}
@@ -103,7 +157,9 @@ function PhotoButton({ id, run, label }: { id: number; run: Run; label: string }
         onChange={(x) => {
           const file = x.target.files?.[0];
           x.target.value = ''; // so picking the same file again still counts
-          if (file) void run(async () => api.setPhoto(id, await shrinkPhoto(file)), () => 'Photo saved. Discord shows it too.');
+          if (!file) return;
+          onPicked?.();
+          void run(async () => api.setPhoto(id, await shrinkPhoto(file)), () => 'Photo saved. Discord shows it too.');
         }}
       />
     </label>
@@ -273,10 +329,9 @@ function Details({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
           <p className="muted">nothing yet</p>
         )}
       </div>
-      {live && (
+      {live && !e.photoUrl && (
         <div className="add-photo">
-          <PhotoButton id={e.id} run={run} label={e.photoUrl ? 'Change photo' : 'Add photo'} />
-          {e.photoUrl && <button onClick={() => run(() => api.removePhoto(e.id), () => 'Photo removed.')}>Remove photo</button>}
+          <PhotoButton id={e.id} run={run} label="Add photo" />
           <span className="muted small">Shows on the Discord event, #events, #new-events and the event thread. Wide ones look best.</span>
         </div>
       )}
@@ -513,7 +568,7 @@ function Dialog(p: { text: string; okText?: string; danger?: boolean; children?:
 
 // ------------------------------------------------------------------ roster
 
-function Roster({ d, run }: { d: Detail; run: Run }) {
+function Roster({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
   const e = d.event;
   const [sort, setSort] = useState<'order' | 'az'>('order');
   const sorted = (list: Person[]) =>
@@ -521,6 +576,9 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
   const remove = (p: Person) => run(() => api.removePerson(e.id, p.userId), () => `${p.name} is off the list.`);
   const [renaming, setRenaming] = useState<Person | null>(null);
   const [asking, setAsking] = useState(false);
+  const [lettingIn, setLettingIn] = useState<Person | null>(null);
+  const going = d.roster.going.length;
+  const letIn = (p: Person) => run(() => api.letIn(e.id, p.userId), () => `${p.name} is Going now.`);
   const askConfirm = () => {
     setAsking(false);
     let tagged = 0;
@@ -536,11 +594,11 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
   const c = d.confirm;
   const [newName, setNewName] = useState('');
 
-  const list = (people: Person[], empty: string) =>
+  const list = (people: Person[], empty: string, waiting = false) =>
     people.length === 0 ? (
       <p className="muted">{empty}</p>
     ) : (
-      <ul className="people">
+      <ul className={`people ${waiting ? 'waiting' : ''}`}>
         {sorted(people).map((p) => (
           <li key={p.userId}>
             <span className="grow">
@@ -548,6 +606,11 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
               {p.name} {p.isHost && <span className="badge">HOST</span>}
               {d.me.isAdmin && p.name !== p.serverName && <div className="muted small">server name: {p.serverName}</div>}
             </span>
+            {waiting && live && (
+              <button className="small move-up" onClick={() => (e.effectiveCap != null && going >= e.effectiveCap ? setLettingIn(p) : void letIn(p))}>
+                Move to Going
+              </button>
+            )}
             {d.me.isAdmin && (
               <button
                 className="link small"
@@ -612,7 +675,18 @@ function Roster({ d, run }: { d: Detail; run: Run }) {
         />
       )}
       <h3>Waitlist ({d.roster.waitlist.length})</h3>
-      {list(d.roster.waitlist, 'Nobody waiting.')}
+      {list(d.roster.waitlist, 'Nobody waiting.', true)}
+      {lettingIn && (
+        <Dialog
+          text={`Move ${lettingIn.name} to Going? The event is full (${going}/${e.effectiveCap}), so this makes it ${going + 1}/${e.effectiveCap}. The limit stays the same, and ${lettingIn.name} gets a DM saying they're in.`}
+          okText="Move to Going"
+          onCancel={() => setLettingIn(null)}
+          onOk={() => {
+            setLettingIn(null);
+            void letIn(lettingIn);
+          }}
+        />
+      )}
       <h3>Maybe ({d.roster.maybe.length})</h3>
       {list(d.roster.maybe, 'Nobody.')}
       <AddPerson d={d} run={run} />
