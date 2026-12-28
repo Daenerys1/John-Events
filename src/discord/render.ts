@@ -139,7 +139,7 @@ export function rsvpButtons(eventId: number, withDetails: boolean) {
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(customId('join', eventId)).setLabel('Join').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId(customId('maybe', eventId)).setLabel('Maybe').setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder().setCustomId(customId('leave', eventId)).setLabel('Leave').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(customId('leave', eventId)).setLabel('Leave').setStyle(ButtonStyle.Danger),
   );
   if (withDetails) {
     row.addComponents(
@@ -495,7 +495,7 @@ export function forumButtons(event: EventRow, ctx?: RenderCtx) {
   return [
     new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder().setCustomId(customId('join', event.id)).setLabel('Join').setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId(customId('leave', event.id)).setLabel('Leave').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId(customId('leave', event.id)).setLabel('Leave').setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId(`mgmt:edit:${event.id}`).setLabel('Edit').setStyle(ButtonStyle.Secondary),
     ),
     ...(ctx ? roleRow(ctx, event) : []),
