@@ -647,6 +647,13 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     return { ...(await detail(rsvp.getEvent(ok.e.id)!, ok.me)), outcome };
   });
 
+  app.post('/api/events/:id/people/:userId/let-in', async (req: FastifyRequest<{ Params: { id: string; userId: string } }>, reply) => {
+    const ok = managed(req, reply);
+    if (!ok) return;
+    await actions.letIn(ok.e, req.params.userId, ok.me.id, 'web');
+    return detail(rsvp.getEvent(ok.e.id)!, ok.me);
+  });
+
   app.delete('/api/events/:id/people/:userId', async (req: FastifyRequest<{ Params: { id: string; userId: string } }>, reply) => {
     const ok = managed(req, reply);
     if (!ok) return;

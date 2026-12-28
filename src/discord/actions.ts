@@ -662,6 +662,16 @@ export class EventActions {
     return res.outcome;
   }
 
+  /** The host picks someone from the waitlist to be Going, even if that goes over the limit. */
+  async letIn(e: EventRow, userId: string, actorId: string, via: Via) {
+    const res = this.rsvp.letIn(e, userId);
+    if (res.outcome === 'event_over') throw new UserError('This event is over.');
+    const [row] = res.promoted;
+    if (!row) throw new UserError('They aren’t on the waitlist anymore.');
+    this.store.log(e.id, `moved ${this.rsvp.nameFor(row)} from the waitlist → going`, via, actorId);
+    await this.bridge.handleResult(e, res);
+  }
+
   /**
    * Mods only (the caller checks): makes a server member the host. They go on the Going list even if it's full;
    * the previous host stays signed up as a regular person.

@@ -188,6 +188,20 @@ describe('API', () => {
     expect(r.json().roles[0].people).toEqual([]); // leaving drops their roles
   });
 
+  it('lets a waitlisted person in over the limit, without changing it', async () => {
+    ctx.store.update(ctx.e, { ...ctx.e, description: 'Limit: 1' } as never);
+    const url = `/api/events/${ctx.e.id}/people/${RANDO}/let-in`;
+    ctx.rsvp.join(ctx.rsvp.getEvent(ctx.e.id)!, { userId: RANDO, displayName: 'Rando', source: 'button' });
+    expect((await ctx.app.inject({ method: 'POST', url, headers: as(RANDO) })).statusCode).toBe(403);
+    const r = await ctx.app.inject({ method: 'POST', url, headers: as(HOST) });
+    expect(r.json().roster.going.map((p: { name: string }) => p.name)).toEqual(['Host', 'Rando']);
+    expect(r.json().roster.waitlist).toEqual([]);
+    expect(r.json().event.effectiveCap).toBe(1);
+    expect(r.json().log[0]).toMatchObject({ who: 'Host', action: 'moved Rando from the waitlist → going', via: 'web' });
+    expect(ctx.bridge.handleResult).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ promoted: [expect.objectContaining({ userId: RANDO })] }));
+    expect((await ctx.app.inject({ method: 'POST', url, headers: as(HOST) })).statusCode).toBe(400);
+  });
+
   it('messages and polls validate and send to the forum fallback with pings', async () => {
     let r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/message`, headers: as(HOST), payload: { text: 'hi', who: 'going', how: 'forum' } });
     expect(r.json().report).toMatchObject({ where: '<#rem>', tagged: 1 });

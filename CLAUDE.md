@@ -94,7 +94,7 @@ links that don't expire; no files stored). Shown as an embed under the forum sta
 (needs Embed Links there), a thumbnail on #events (a photo costs 2 more components, so pages are filled by component
 count), and on top of the Details card. Hosts and mods change it (`EventActions.setPhoto`, 8 MB, JPG/PNG/GIF) with
 📷 Add a photo next to Edit on each event in #event-management with Remove photo beside it once there is one
-(user, Dec 27: neither tucked away in More…) or under the "Made it" reply, or in the website's Photo card (which first shrinks it to a JPG).
+(user, Dec 27: neither tucked away in More…) or under the "Made it" reply, or in the website's settings page (Add photo in Event details; once there is one, ✏️ Edit photo on the photo, only a small pencil square on phones → Change / Delete; it first shrinks it to a JPG).
 The website shows it there, in the calendar pop-up, and as a thumbnail in the My events list (not in the calendar grid).
 
 **Pointing people to the website** (same day; members didn't know it exists): "🌐 See it on the website" button in the forum
@@ -117,13 +117,21 @@ don't see it, other mods may, and get a refusal. Pings only the person replied t
 
 ## Settings website (v1: settings only)
 
+**Look** (user, Dec 28): most people open it on a phone and aren't technical, so clarity beats minimalism. Keep the pure black
+background, the green On / grey Off buttons with words, the full settings descriptions, and one scrolling page (no extra tabs).
+No stat cards, gradients or dashboard styling. Theme switch (with its words) and Sign out are in the header's profile menu;
+the Log is closed until tapped; dates are split into day / time / "Ends the next day" by `web/src/when.ts`. Things people tap are
+at least 44px tall on phones. "Saved" / "Sent" / errors are a bar at the bottom of the screen (`Toast`), seen wherever it's scrolled.
+
 Discord OAuth login scoped to the one server, a My events list (admins see everything), and a settings page per event:
 - Details (pencil to edit): Title, Picture, When (date, time, tz), Where (+ map link), RSVP limit (cap or "No limit"),
   Repeats (none/weekly/biweekly/monthly), About. Status badge (SIGNUPS OPEN).
 - Toggles: Signups open/closed; Potluck sheet on/off; Roles to sign up to on/off; Tell me who joins and leaves (DM the
   host) by DM/off; Cancel event button.
 - Roster: Going (sort by signup order or A–Z, host tagged HOST), Waitlist ("Nobody waiting."), Maybe, add/invite
-  someone, Log (joins, leaves, edits, with "via").
+  someone, Log (joins, leaves, edits, with "via"). **Move to Going** on each waitlisted person (`EventActions.letIn`,
+  `POST /api/events/:id/people/:userId/let-in`, host/mods; user, Dec 28) works over the limit (9/8) without changing it;
+  they get the usual waitlist DM, and nobody else moves up until it's under the limit again.
 - **Ask Going to confirm** (`EventActions.askConfirm`, `POST /api/events/:id/confirm`, host/mods): posts "✋ Still coming
   to X? React 👍 or ❤️" in the forum post (or #event-reminders), bot adds both reactions, then pings each Going person by
   ID. Who reacted is read live from Discord (`confirmedIds`, 15s cache; `confirm_*` columns, cleared on rollover) and

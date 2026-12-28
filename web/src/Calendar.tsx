@@ -107,13 +107,15 @@ export function Calendar({ go }: { go: (to: string) => void }) {
           <button className="primary" onClick={() => setSyncing(true)}>
             📲 Sync to my calendar
           </button>
-          <button onClick={() => month && move(shiftMonth(month, -1))} aria-label="Previous month">
-            ‹
-          </button>
-          <button onClick={() => move(today.slice(0, 7))}>Today</button>
-          <button onClick={() => month && move(shiftMonth(month, 1))} aria-label="Next month">
-            ›
-          </button>
+          <div className="month-nav">
+            <button onClick={() => month && move(shiftMonth(month, -1))} aria-label="Previous month">
+              ‹
+            </button>
+            <button onClick={() => move(today.slice(0, 7))}>Today</button>
+            <button onClick={() => month && move(shiftMonth(month, 1))} aria-label="Next month">
+              ›
+            </button>
+          </div>
         </div>
       </div>
       <p className="muted small legend">

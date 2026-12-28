@@ -233,6 +233,22 @@ export class RsvpService {
   }
 
   /**
+   * The host lets one waitlisted person in, even over the limit. The limit itself doesn't change, so nobody else moves
+   * up until enough people leave. Returns them as `promoted` (they get the same DM as when a spot opens).
+   */
+  letIn(event: EventRow, userId: string): RsvpResult {
+    return this.db.transaction(() => {
+      if (event.status === 'cancelled' || event.status === 'finished') return result('event_over');
+      const row = this.find(event.id, userId);
+      if (!row) return result('not_on_list');
+      if (row.status !== 'waitlist') return result('already');
+      const t = now();
+      this.db.update(rsvps).set({ status: 'going', updatedAt: t }).where(eq(rsvps.id, row.id)).run();
+      return result('already', [{ ...row, status: 'going', updatedAt: t }], true);
+    });
+  }
+
+  /**
    * Recurring reset: everyone except the host is taken off (Going, Maybe and Waitlist).
    * They're recorded as opted out so startup sync doesn't re-add people who are still marked
    * Interested on Discord; re-marking Interested or pressing Join signs them up again.

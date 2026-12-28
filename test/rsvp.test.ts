@@ -100,6 +100,18 @@ describe('RsvpService', () => {
   });
 });
 
+describe('letIn', () => {
+  it('goes over the limit for one person, and the next in line still waits for a real spot', () => {
+    const e = makeEvent('Limit: 1');
+    for (const id of ['a', 'b', 'c']) rsvp.join(e, who(id));
+    expect(rsvp.letIn(e, 'c').promoted.map((p) => p.userId)).toEqual(['c']);
+    expect(rsvp.roster(e).going.map((r) => r.userId)).toEqual(['a', 'c']);
+    expect(rsvp.leave(e, who('a')).promoted).toEqual([]); // 1/1 now
+    expect(rsvp.leave(e, who('c')).promoted.map((p) => p.userId)).toEqual(['b']);
+    expect(rsvp.letIn(e, 'nobody').outcome).toBe('not_on_list');
+  });
+});
+
 describe('upcoming / isOver', () => {
   it('hides events whose time has passed even if Discord still says scheduled', async () => {
     const { isOver } = await import('../src/events/store.js');
