@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { openDb } from '../src/db/client.js';
 import { EventStore, NO_HOST } from '../src/events/store.js';
@@ -135,6 +136,41 @@ describe('API', () => {
     expect(body.roster.going[0]).toMatchObject({ name: 'Host', isHost: true });
     expect(body.event.when).toMatch(/P[SD]T$/);
     expect(body.log.map((l: { action: string }) => l.action)).toContain('created the event');
+  });
+
+  it('any member can view an event, without the host-only parts', async () => {
+    const url = `/api/events/${ctx.e.id}/view`;
+    expect((await ctx.app.inject({ url })).statusCode).toBe(401);
+    expect((await ctx.app.inject({ url: '/api/events/999/view', headers: as(RANDO) })).statusCode).toBe(404);
+    ctx.rsvp.join(ctx.e, { userId: RANDO, displayName: 'Rando', source: 'button' });
+    const r = await ctx.app.inject({ url, headers: as(RANDO) });
+    expect(r.json()).toMatchObject({
+      title: 'Board games', hostName: 'Host', mine: 'going', canManage: false,
+      going: [{ name: 'Host', isHost: true, isMe: false }, { name: 'Rando', isHost: false, isMe: true }],
+    });
+    for (const hidden of ['log', 'notifyHost', 'confirm', 'limits']) expect(r.json()).not.toHaveProperty(hidden);
+    expect(r.body).not.toContain(HOST);
+    for (const who of [HOST, MOD, ADMIN]) expect((await ctx.app.inject({ url, headers: as(who) })).json().canManage).toBe(true);
+  });
+
+  it('refuses every kind of change from a regular member, even one who is Going', async () => {
+    ctx.rsvp.join(ctx.e, { userId: RANDO, displayName: 'Rando', source: 'button' });
+    const role = ctx.rsvp.roles.create(ctx.e.id, { name: 'Setup', cap: null, countsTowardGoing: false });
+    // Read from the source, so a route added later is checked too.
+    const source = readFileSync(new URL('../src/web/server.ts', import.meta.url), 'utf8');
+    const routes = [...source.matchAll(/app\.(post|patch|put|delete)\(\s*'(\/api\/[^']+)'/g)].map((m) => [m[1].toUpperCase(), m[2]]);
+    expect(routes.length).toBe([...source.matchAll(/app\.(post|patch|put|delete)\(/g)].length - 1); // all but /auth/logout
+    expect(routes.length).toBeGreaterThan(15);
+    const state = () => JSON.stringify([ctx.rsvp.getEvent(ctx.e.id), ctx.rsvp.roster(ctx.e), ctx.rsvp.roles.list(ctx.e.id), ctx.store.logFor(ctx.e.id, 200)]);
+    const before = state();
+    for (const [method, path] of routes) {
+      const url = path.replace(':id', String(ctx.e.id)).replace(':userId', HOST).replace(':roleId', String(role.id));
+      const send = (headers: Record<string, string>) => ctx.app.inject({ method: method as 'POST', url, headers, payload: {} });
+      expect([method, path, (await send(as(RANDO))).statusCode]).toEqual([method, path, 403]);
+      expect([method, path, (await send({ 'x-requested-with': 'john-events' })).statusCode]).toEqual([method, path, 401]);
+    }
+    expect(state()).toBe(before);
+    for (const fn of [ctx.bridge.editDiscordEvent, ctx.bridge.send, ctx.bridge.dm]) expect(fn).not.toHaveBeenCalled();
   });
 
   it('rejects writes without our header (CSRF)', async () => {

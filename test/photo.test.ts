@@ -60,7 +60,7 @@ describe('photo from the Discord event', () => {
     expect(JSON.stringify(signupCard(ctx, e).toJSON())).toContain('guild-events/d0/abc.png');
     expect(photoEmbeds(e)[0].toJSON().image?.url).toBe(photoUrl(e));
     expect(photoEmbeds(none)).toEqual([]);
-    expect(newEventsMessage(ctx, e)).toMatch(new RegExp(`See it on the website\\]\\(<https://site.example/calendar\\?event=${e.id}>\\)$`));
+    expect(newEventsMessage(ctx, e)).toMatch(new RegExp(`See it on the website\\]\\(<https://site.example/events\\/${e.id}>\\)$`));
   });
 
   it('board pages stay within 40 components and keep every event, with any mix of photos', () => {
@@ -95,7 +95,7 @@ describe('forum post', () => {
     await sync();
     await sync();
     expect(msg.edit).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(msg.components)).toContain(`https://site.example/calendar?event=${e.id}`);
+    expect(JSON.stringify(msg.components)).toContain(`https://site.example/events/${e.id}`);
     store.setImage(e.id, 'abc');
     await sync();
     await sync();
@@ -180,10 +180,6 @@ describe('changing the photo', () => {
 
     const list = await app.inject({ url: '/api/events', headers: { cookie: `${SESSION_COOKIE}=${makeSession('x'.repeat(40), HOST)}` } });
     expect(list.json()[0].photoUrl).toContain('/newhash.png');
-
-    // The Discord button: any member, no month needed.
-    const cal = await app.inject({ url: `/api/calendar?event=${e.id}`, headers: { cookie: `${SESSION_COOKIE}=${makeSession('x'.repeat(40), '1000000000000000002')}` } });
-    expect(cal.json().events.map((x: { id: number }) => x.id)).toContain(e.id);
 
     const land = async (next: string) => {
       const start = await app.inject({ url: `/auth/login?next=${encodeURIComponent(next)}` });

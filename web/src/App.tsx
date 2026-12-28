@@ -1,12 +1,18 @@
 import { useEffect, useState } from 'react';
-import { ApiError, api, type EventSummary, type Me } from './api';
+import { ApiError, api, type EventSummary, type EventView as EventViewData, type Me } from './api';
 import { Calendar } from './Calendar';
 import { EventPage } from './EventPage';
+import { EventView } from './EventView';
 import { ProfileMenu } from './ProfileMenu';
 
 /** Tiny router: "/", "/events", "/events/:id", "/calendar". */
 function usePath(): [string, (to: string) => void] {
-  const [path, setPath] = useState(location.pathname);
+  const [path, setPath] = useState(() => {
+    // Older posts in Discord link to /calendar?event=12, from before events had their own page.
+    const old = location.pathname === '/calendar' && /[?&]event=(\d+)/.exec(location.search)?.[1];
+    if (old) history.replaceState(null, '', `/events/${old}`);
+    return location.pathname;
+  });
   useEffect(() => {
     const onPop = () => setPath(location.pathname);
     addEventListener('popstate', onPop);
@@ -68,15 +74,28 @@ export function App() {
         </a>
         <nav className="nav">
           {link('/calendar', 'Calendar', onCalendar)}
-          {link('/events', me.isMod ? 'All events' : 'My events', !onCalendar)}
+          {link('/events', me.isMod ? 'All events' : 'My events', !onCalendar && !eventId)}
         </nav>
         <ProfileMenu me={me} />
       </header>
       <main className="page">
-        {eventId ? <EventPage id={Number(eventId)} go={go} /> : onCalendar ? <Calendar go={go} /> : <EventList me={me} go={go} />}
+        {eventId ? <EventRoute key={eventId} id={Number(eventId)} me={me} go={go} /> : onCalendar ? <Calendar go={go} /> : <EventList me={me} go={go} />}
       </main>
     </>
   );
+}
+
+/** /events/12: the settings page for the event's host and mods, a view-only page for everyone else. */
+function EventRoute({ id, me, go }: { id: number; me: Me; go: (to: string) => void }) {
+  const [view, setView] = useState<EventViewData | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (me.isMod) return;
+    api.view(id).then(setView).catch((e: ApiError) => setError(e.message));
+  }, [id, me.isMod]);
+  if (me.isMod || view?.canManage) return <EventPage id={id} go={go} />;
+  if (error) return <p className="error">{error}</p>;
+  return view ? <EventView e={view} go={go} /> : <p className="muted">Loading…</p>;
 }
 
 function SignIn() {

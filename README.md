@@ -34,7 +34,7 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
 
 ## Settings website (optional)
 
-The bot also serves a small site: a month calendar of every event for anyone in the server, and for hosts (and mods)
+The bot also serves a small site: a month calendar and a view-only page per event for anyone in the server, and for hosts (and mods)
 the settings for their events:
 details, cap, repeat, signups open/closed, roles, roster, messages, polls, and a log.
 

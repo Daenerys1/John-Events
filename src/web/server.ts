@@ -184,6 +184,8 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     return req.member;
   };
 
+  const canManage = (me: Member, e: EventRow) => me.isMod || me.id === e.hostId;
+
   /** The event, if this person may manage it (host or mod). Sends the error otherwise. */
   const managed = (req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply): { me: Member; e: EventRow } | null => {
     const me = requireMember(req, reply);
@@ -193,7 +195,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       void reply.code(404).send({ error: 'No such event.' });
       return null;
     }
-    if (!me.isMod && me.id !== e.hostId) {
+    if (!canManage(me, e)) {
       void reply.code(403).send({ error: 'Only the host or a mod can manage this event.' });
       return null;
     }
@@ -293,7 +295,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
         host: e.hostId ? { id: e.hostId, name: await nameOf(e.hostId) } : null,
         discordUrl: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
         forumUrl: e.forumThreadId ? `https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : null,
-        mapUrl: e.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.location)}` : null,
+        mapUrl: mapUrl(e),
       },
       roster: { going: r.going.map(person), maybe: r.maybe.map(person), waitlist: r.waitlist.map(person) },
       confirm: e.confirmAskedAt
@@ -308,6 +310,56 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       log,
       me: { id: me.id, isMod: me.isMod, isAdmin: me.isAdmin, isHost: me.id === e.hostId },
       limits: LIMITS,
+    };
+  };
+
+  /**
+   * The event as any member may see it: what the forum post already shows everyone. Built field by field, so host-only
+   * things (log, settings, who confirmed, account IDs) can't slip in with a later change to `detail`.
+   */
+  const publicView = async (e: EventRow, me: Member) => {
+    const r = rsvp.roster(e);
+    const people = (list: typeof r.going) =>
+      list.map((row) => ({
+        name: rsvp.nameFor(row),
+        isHost: row.userId === e.hostId,
+        isMe: row.userId === me.id,
+        waitingFor: rsvp.waitingFor(e, row.userId)?.role.name ?? null,
+      }));
+    const names = new Map([...r.going, ...r.maybe, ...r.waitlist].map((row) => [row.userId, rsvp.nameFor(row)]));
+    const nameOf = async (id: string) => names.get(id) ?? (await directory.name(id));
+    const allowed = allowedRoles(e);
+    const serverRoles = allowed.length ? await (directory.roles?.() ?? Promise.resolve([])).catch(() => []) : [];
+    const mine = (['going', 'maybe', 'waitlist'] as const).find((k) => r[k].some((row) => row.userId === me.id)) ?? null;
+    return {
+      id: e.id,
+      title: e.title,
+      about: cleanAbout(e.description),
+      location: e.location,
+      mapUrl: mapUrl(e),
+      photoUrl: photoUrl(e),
+      startAt: e.startAt,
+      endAt: e.endAt,
+      timezone: tz,
+      status: e.status,
+      signupsOpen: e.signupsOpen,
+      repeat: e.repeat,
+      cap: rsvp.capOf(e),
+      hostName: e.hostId ? await nameOf(e.hostId) : null,
+      onlyRoles: allowed.map((id) => serverRoles.find((x) => x.id === id)?.name ?? 'deleted role'),
+      going: people(r.going),
+      maybe: people(r.maybe),
+      waitlist: people(r.waitlist),
+      roles: e.rolesEnabled
+        ? await Promise.all(
+            rsvp.roles.list(e.id).map(async (role) => ({ name: role.name, cap: role.cap, people: await Promise.all(role.userIds.map(nameOf)) })),
+          )
+        : [],
+      potluckUrl: e.potluckEnabled ? e.potluckSheetUrl : null,
+      discordUrl: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
+      forumUrl: e.forumThreadId ? `https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : null,
+      mine,
+      canManage: canManage(me, e),
     };
   };
 
@@ -328,12 +380,10 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
   });
 
   // Calendar: every signed-in member sees every event (they're public in Discord anyway).
-  app.get('/api/calendar', async (req: FastifyRequest<{ Querystring: { month?: string; event?: string } }>, reply) => {
+  app.get('/api/calendar', async (req: FastifyRequest<{ Querystring: { month?: string } }>, reply) => {
     const me = requireMember(req, reply);
     if (!me) return;
-    // ?event= opens the month that event is in (links from Discord).
-    const wanted = req.query.event ? rsvp.getEvent(Number(req.query.event)) : undefined;
-    const month = req.query.month ?? DateTime.fromMillis(wanted?.startAt ?? Date.now(), { zone: tz }).toFormat('yyyy-MM');
+    const month = req.query.month ?? DateTime.now().setZone(tz).toFormat('yyyy-MM');
     const range = monthRange(month, tz);
     if (!range) throw new UserError('Month should look like 2026-12.');
     const occurrences = occurrencesIn(store.forCalendar(range.from, range.to), range.from, range.to, tz, store.allSkips());
@@ -374,7 +424,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
           maybe: projected ? null : r.maybe.length,
           cap: rsvp.capOf(e),
           mine: projected ? null : mine,
-          canManage: me.isMod || me.id === e.hostId,
+          canManage: canManage(me, e),
           discordUrl: `https://discord.com/events/${e.guildId}/${e.discordEventId}`,
           forumUrl: e.forumThreadId ? `https://discord.com/channels/${e.guildId}/${e.forumThreadId}` : null,
           potluckUrl: e.potluckEnabled ? e.potluckSheetUrl : null,
@@ -486,6 +536,15 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       .header('content-type', 'text/calendar; charset=utf-8')
       .header('content-disposition', `inline; filename="${filename}.ics"`)
       .send(buildEventIcs(calendarItem(e)));
+  });
+
+  /** View only, for anyone in the server. */
+  app.get('/api/events/:id/view', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
+    const me = requireMember(req, reply);
+    if (!me) return;
+    const e = rsvp.getEvent(Number(req.params.id));
+    if (!e) return reply.code(404).send({ error: 'No such event.' });
+    return publicView(e, me);
   });
 
   app.get('/api/events/:id', async (req: FastifyRequest<{ Params: { id: string } }>, reply) => {
@@ -799,6 +858,10 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
 /** Only our own pages, so a crafted sign-in link can't send people to another site. */
 function nextPage(v: unknown): string {
   return typeof v === 'string' && /^\/(events(\/\d+)?|calendar)(\?[\w=&-]*)?$/.test(v) ? v : '/events';
+}
+
+function mapUrl(e: EventRow): string | null {
+  return e.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(e.location)}` : null;
 }
 
 function audience(v: unknown): Audience {
