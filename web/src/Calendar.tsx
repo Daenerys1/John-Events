@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ApiError, api, type CalendarEvent, type CalendarMonth } from './api';
 import { RichText } from './richText';
 
@@ -32,8 +32,6 @@ function monthTitle(month: string) {
 
 export function Calendar({ go }: { go: (to: string) => void }) {
   const initial = new URLSearchParams(location.search).get('month') ?? undefined;
-  // /calendar?event=12 (the button in Discord): open that event's month with its details up.
-  const wanted = useRef(Number(new URLSearchParams(location.search).get('event')) || undefined);
   const [month, setMonth] = useState<string | undefined>(initial);
   const [data, setData] = useState<CalendarMonth | null>(null);
   const [error, setError] = useState('');
@@ -43,11 +41,9 @@ export function Calendar({ go }: { go: (to: string) => void }) {
   useEffect(() => {
     setError('');
     api
-      .calendar(month, wanted.current)
+      .calendar(month)
       .then((d) => {
         setData(d);
-        if (wanted.current) setOpen(d.events.find((x) => x.id === wanted.current && !x.projected) ?? null);
-        wanted.current = undefined;
         if (!month) setMonth(d.month);
       })
       .catch((e: ApiError) => setError(e.message));
@@ -289,16 +285,14 @@ function EventPopup({ e, tz, close, go }: { e: CalendarEvent; tz: string; close:
               🍲 Potluck sheet
             </a>
           )}
-          {e.canManage && (
-            <button
-              onClick={() => {
-                close();
-                go(`/events/${e.id}`);
-              }}
-            >
-              Settings
-            </button>
-          )}
+          <button
+            onClick={() => {
+              close();
+              go(`/events/${e.id}`);
+            }}
+          >
+            {e.canManage ? 'Settings' : 'Event page'}
+          </button>
         </div>
         {!e.projected && !e.skipped && e.status !== 'cancelled' && !e.mine && (
           <p className="muted small">To sign up, open it in Discord and mark yourself Interested.</p>

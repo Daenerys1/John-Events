@@ -44,9 +44,9 @@ export interface RenderCtx {
   websiteUrl?: string;
 }
 
-/** The event on the website's calendar. Works for every member; hosts and mods get a Settings button there. */
+/** The event's own page on the website: view only for members, the settings page for its host and mods. */
 export function sitePage(websiteUrl: string, event: EventRow): string {
-  return `${websiteUrl}/calendar?event=${event.id}`;
+  return `${websiteUrl}/events/${event.id}`;
 }
 
 /** The event's photo, for normal messages (shown under the text). Empty when it has none. */

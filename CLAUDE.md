@@ -98,8 +98,10 @@ count), and on top of the Details card. Hosts and mods change it (`EventActions.
 The website shows it there, in the calendar pop-up, and as a thumbnail in the My events list (not in the calendar grid).
 
 **Pointing people to the website** (same day; members didn't know it exists): "🌐 See it on the website" button in the forum
-post and line in #new-events → `/calendar?event=<id>`, which opens that event for any member, with Settings for its
-host and mods. New hosts get "More settings on the website" after Create an event. Signing in returns to the page that was opened.
+post and line in #new-events → `/events/<id>` (`sitePage`; user, Dec 28: the event's own page, not the calendar pop-up). Any
+member gets a view-only page there (`EventView.tsx`, `GET /api/events/:id/view`, only what the forum post already shows);
+the host and mods get the settings page. The server refuses every change from anyone else (`managed` in server.ts;
+`test/web.test.ts` tries every write route as a regular member). Older `/calendar?event=<id>` links go to the same page. New hosts get "More settings on the website" after Create an event. Signing in returns to the page that was opened.
 
 ## Waitlist and recurring
 

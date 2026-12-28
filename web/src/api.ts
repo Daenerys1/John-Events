@@ -52,6 +52,41 @@ export interface CalendarMonth {
   events: CalendarEvent[];
 }
 
+export interface ViewPerson {
+  name: string;
+  isHost: boolean;
+  isMe: boolean;
+  waitingFor: string | null;
+}
+
+/** An event as any member sees it. */
+export interface EventView {
+  id: number;
+  title: string;
+  about: string;
+  location: string;
+  mapUrl: string | null;
+  photoUrl: string | null;
+  startAt: number;
+  endAt: number | null;
+  timezone: string;
+  status: string;
+  signupsOpen: boolean;
+  repeat: string | null;
+  cap: number | null;
+  hostName: string | null;
+  onlyRoles: string[];
+  going: ViewPerson[];
+  maybe: ViewPerson[];
+  waitlist: ViewPerson[];
+  roles: { name: string; cap: number | null; people: string[] }[];
+  potluckUrl: string | null;
+  discordUrl: string;
+  forumUrl: string | null;
+  mine: 'going' | 'maybe' | 'waitlist' | null;
+  canManage: boolean;
+}
+
 export interface Person {
   userId: string;
   name: string;
@@ -145,8 +180,8 @@ export const api = {
   me: () => call<Me>('GET', '/api/me'),
   logout: () => call('POST', '/auth/logout'),
   events: (past = false) => call<EventSummary[]>('GET', `/api/events${past ? '?past=1' : ''}`),
-  calendar: (month?: string, eventId?: number) =>
-    call<CalendarMonth>('GET', `/api/calendar${month ? `?month=${month}` : eventId ? `?event=${eventId}` : ''}`),
+  calendar: (month?: string) => call<CalendarMonth>('GET', `/api/calendar${month ? `?month=${month}` : ''}`),
+  view: (id: number) => call<EventView>('GET', `/api/events/${id}/view`),
   event: (id: number) => call<Detail>('GET', `/api/events/${id}`),
   edit: (id: number, body: { title: string; description: string; location: string; when: string; ends: string; cap: number | null; repeat: string | null }) =>
     call<Detail>('PATCH', `/api/events/${id}`, body),
