@@ -224,7 +224,7 @@ export class Forum {
     // Discord adds embeds of its own for links in the text, so only look for our photo.
     const photo = embeds[0]?.data.image?.url;
     const shown = (msg.embeds ?? []).map((e) => e.data.image?.url).find((u) => u?.startsWith(PHOTO_BASE));
-    if (msg.content === content && shown === photo && buttonLabels(msg.components) === buttonLabels(components)) return;
+    if (msg.content === content && shown === photo && buttonLooks(msg.components) === buttonLooks(components)) return;
     if (thread.archived) await thread.setArchived(false); // messages in an archived post can't be edited
     await msg.edit({ content, embeds, components, allowedMentions: { parse: [] } });
   }
@@ -270,12 +270,12 @@ export class Forum {
 }
 
 /**
- * What the rows of buttons and menus say and which page they link to, to spot a post drawn by an older version of the
+ * What the rows of buttons and menus say, their color and which page they link to, to spot a post drawn by an older version of the
  * bot or before the website's address changed. Query strings are left out in case Discord rewrites them.
  */
-function buttonLabels(rows: readonly unknown[]): string {
-  const plain = JSON.parse(JSON.stringify(rows)) as { components?: { label?: string; placeholder?: string; url?: string }[] }[];
-  return JSON.stringify(plain.map((r) => (r.components ?? []).map((c) => [c.label ?? c.placeholder ?? '', c.url?.split('?')[0] ?? ''])));
+export function buttonLooks(rows: readonly unknown[]): string {
+  const plain = JSON.parse(JSON.stringify(rows)) as { components?: { label?: string; placeholder?: string; style?: number; url?: string }[] }[];
+  return JSON.stringify(plain.map((r) => (r.components ?? []).map((c) => [c.label ?? c.placeholder ?? '', c.style ?? 0, c.url?.split('?')[0] ?? ''])));
 }
 
 function findTag(tags: GuildForumTag[], name: string) {
