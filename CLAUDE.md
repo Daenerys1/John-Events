@@ -248,9 +248,17 @@ with the owner's OAuth refresh token. Hosting: one small always-on box with a pe
 
 11. ✅ Pick-your-role signups (upgrade of step 6 roles; poker night = Player 8 + Audience 10):
     - Roles that count toward Going are "what you come as": you hold one at a time, picking another swaps
-      (`RoleService.pick` → taken / switched / dropped / full). Roles "separate from Going" are extra jobs and stack.
-    - Full role = pick refused with the roles still open (no per-role waitlist). Picking a role when the event itself
-      is full puts you on the event waitlist without holding the role.
+      (`RsvpService.pickRole`). Roles "separate from Going" are extra jobs and stack.
+    - **Waitlist per role** (user, Dec 28; `role_waitlist` table): picking a full role puts you on its waitlist, and you
+      keep or can take another role meanwhile (Audience while waiting for Player). When a spot frees up, `promote` swaps
+      you in, frees your old role for its own waitlist, and DMs you. One waitlist at a time for roles that count toward
+      Going; extra jobs have their own too. Picking the role again leaves its waitlist (and the event, if that was all).
+      Someone only waiting for a role is on the event's Waitlist and never moves up into a role-less spot.
+      Role waitlists go first; people who pressed Join without a role get what's left of the total.
+    - A role with room always lets people in, even if role-less Going people used up the total (13/12 can happen; no role
+      goes over its own limit). `isFull` / [Full] = total reached and every counting role full.
+    - Switching to Maybe gives up the counting role and the place in line. Host/mods can move someone into a full role from
+      its waitlist (`letIn` with `roleId`, website Roles section).
     - Totals (`RsvpService.capOf`): roles off → the RSVP limit. Roles on (with a counting role) → the role limits add
       up (8 + 10 = 18), or no limit if any counting role is unlimited; the RSVP limit is ignored (disabled on the site).
       Role/role-toggle changes promote from the waitlist (`EventActions.promoteAndRefresh`).

@@ -1,6 +1,6 @@
 import { googleAddLink } from '../events/ics.js';
 import { allowedRoles, orList } from '../events/gate.js';
-import type { RoleWithPeople } from '../events/roles.js';
+import { hasRoom, type RoleWithPeople } from '../events/roles.js';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -97,6 +97,11 @@ function names(ctx: RenderCtx, event: EventRow, rows: Roster['going']): string {
     .join(', ');
 }
 
+/** "Waitlist", or "Player waitlist" for one role's. */
+function waitlistTitle(role: { name: string } | null): string {
+  return role ? `${escapeMarkdown(role.name)} waitlist` : 'Waitlist';
+}
+
 function hostLine(event: EventRow): string {
   return `**Host:** ${event.hostId ? `<@${event.hostId}>` : 'not set yet'}`;
 }
@@ -125,7 +130,7 @@ export function eventLines(
   const going = names(ctx, event, roster.going);
   lines.push(`✅ **Going** (${goingCount(ctx, event, roster)})${going ? `: ${going}` : ''}`);
   if (roster.maybe.length) lines.push(`🙋 **Maybe**: ${names(ctx, event, roster.maybe)}`);
-  if (roster.waitlist.length) lines.push(`❌ **Waitlist**: ${names(ctx, event, roster.waitlist)}`);
+  for (const w of ctx.rsvp.waitlists(event, roster)) lines.push(`❌ **${waitlistTitle(w.role)}**: ${names(ctx, event, w.people)}`);
   if (!event.signupsOpen) lines.push('🔒 Signups closed');
   return lines.join('\n');
 }
@@ -254,8 +259,8 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
 
   const body = [`### Going — ${goingCount(ctx, event, roster)}`, names(ctx, event, roster.going) || 'Nobody yet.'];
   if (roster.maybe.length) body.push('', `**Maybe — ${roster.maybe.length}**`, names(ctx, event, roster.maybe));
-  if (roster.waitlist.length) {
-    body.push('', `**Waitlist — ${roster.waitlist.length}**`, names(ctx, event, roster.waitlist));
+  for (const w of ctx.rsvp.waitlists(event, roster)) {
+    body.push('', `**${waitlistTitle(w.role)} — ${w.people.length}**`, names(ctx, event, w.people));
   }
 
   const card = new ContainerBuilder().setAccentColor(ACCENT);
@@ -293,11 +298,12 @@ export function signupCard(ctx: RenderCtx, event: EventRow, links: { websiteUrl?
 
 export const roleSelectId = (eventId: number) => `rsvprole:${eventId}`;
 
-/** "5/8", "5/8 · full", "3" (no limit). */
-export function countText(r: { userIds: string[]; cap: number | null }): string {
+/** "5/8", "8/8 · full", "8/8 · full, 2 waiting", "3" (no limit). */
+export function countText(r: { userIds: string[]; waitingIds: string[]; cap: number | null }): string {
   const n = r.userIds.length;
   if (r.cap == null) return String(n);
-  return n >= r.cap ? `${n}/${r.cap} · full` : `${n}/${r.cap}`;
+  if (n < r.cap) return `${n}/${r.cap}`;
+  return `${n}/${r.cap} · full${r.waitingIds.length ? `, ${r.waitingIds.length} waiting` : ''}`;
 }
 
 /** "🎭 **Players** 5/8 · **Audience** 3/10" */
@@ -315,7 +321,9 @@ export function roleSelect(event: EventRow, roles: RoleWithPeople[]) {
         roles.slice(0, 25).map((r) => ({
           label: r.name.slice(0, 100),
           value: String(r.id),
-          description: `${countText(r)} taken${r.countsTowardGoing ? '' : ' · extra job, separate from Going'}`.slice(0, 100),
+          description: `${countText(r)}${hasRoom(r) ? ' taken' : ' · pick it to join its waitlist'}${
+            r.countsTowardGoing ? '' : ' · extra job, separate from Going'
+          }`.slice(0, 100),
         })),
       ),
   );
@@ -361,7 +369,15 @@ export function forumStarter(ctx: RenderCtx, event: EventRow, intro?: string): s
 
   const signed = roster.going.length;
   const cap = ctx.rsvp.capOf(event);
-  const room = cap == null ? 'no limit' : signed >= cap ? `full (${cap} spots)` : `${cap - signed} of ${cap} spots left`;
+  // With roles, role-less people can use up the total while a role still has room. That role is still open.
+  const room =
+    cap == null
+      ? 'no limit'
+      : signed < cap
+        ? `${cap - signed} of ${cap} spots left`
+        : ctx.rsvp.isFull(event)
+          ? `full (${cap} spots)`
+          : 'pick a role that still has room';
   lines.push('', `**${signed} signed up** — ${room}`);
   if (!event.signupsOpen) lines.push('🔒 Signups are closed');
   const roles = event.rolesEnabled ? ctx.rsvp.roles.list(event.id) : [];
@@ -401,7 +417,9 @@ export function forumStarter(ctx: RenderCtx, event: EventRow, intro?: string): s
     list('Going', roster.going);
   }
   list('Maybe', roster.maybe);
-  list('Waitlist', roster.waitlist);
+  for (const w of ctx.rsvp.waitlists(event, roster)) list(w.role ? `${w.role.name} waitlist` : 'Waitlist', w.people);
+  // Waitlists for extra jobs: people there may not be signed up for the event itself.
+  for (const r of roles) if (!r.countsTowardGoing) list(`${r.name} waitlist`, r.waitingIds.map((userId) => ({ userId })));
   if (potluck.length) lines.push('', ...potluck);
   if (event.status === 'finished') lines.push('', 'This event is over. Thanks for coming!');
   return lines.join('\n').slice(0, 2000);

@@ -662,13 +662,14 @@ export class EventActions {
     return res.outcome;
   }
 
-  /** The host picks someone from the waitlist to be Going, even if that goes over the limit. */
-  async letIn(e: EventRow, userId: string, actorId: string, via: Via) {
-    const res = this.rsvp.letIn(e, userId);
+  /** The host picks someone from the waitlist (or a role's) to be in, even if that goes over the limit. */
+  async letIn(e: EventRow, userId: string, actorId: string, via: Via, roleId?: number) {
+    const res = this.rsvp.letIn(e, userId, roleId);
     if (res.outcome === 'event_over') throw new UserError('This event is over.');
     const [row] = res.promoted;
     if (!row) throw new UserError('They aren’t on the waitlist anymore.');
-    this.store.log(e.id, `moved ${this.rsvp.nameFor(row)} from the waitlist → going`, via, actorId);
+    const name = row.displayName ? this.rsvp.nameFor(row) : await this.bridge.displayName(userId);
+    this.store.log(e.id, `moved ${name} from the waitlist → ${row.role ?? 'going'}${row.from ? ` (was ${row.from})` : ''}`, via, actorId);
     await this.bridge.handleResult(e, res);
   }
 

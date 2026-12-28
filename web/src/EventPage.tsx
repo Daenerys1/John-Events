@@ -65,7 +65,7 @@ export function EventPage({ id, go }: { id: number; go: (to: string) => void }) 
           <Details d={d} run={run} live={live} />
           {live && e.repeat && e.dates.length > 0 && <Dates d={d} run={run} />}
           <Roster d={d} run={run} live={live} />
-          {e.rolesEnabled && <Roles d={d} run={run} />}
+          {e.rolesEnabled && <Roles d={d} run={run} live={live} />}
           <MessagePeople d={d} run={run} />
         </div>
         <div className="col side">
@@ -604,10 +604,11 @@ function Roster({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
             <span className="grow">
               {p.confirmed && !p.isHost && <span title="Confirmed they're still coming">✅ </span>}
               {p.name} {p.isHost && <span className="badge">HOST</span>}
+              {waiting && p.waitingFor && <div className="muted small">waiting for {p.waitingFor}</div>}
               {d.me.isAdmin && p.name !== p.serverName && <div className="muted small">server name: {p.serverName}</div>}
             </span>
             {waiting && live && (
-              <button className="small move-up" onClick={() => (e.effectiveCap != null && going >= e.effectiveCap ? setLettingIn(p) : void letIn(p))}>
+              <button className="small move-up" onClick={() => (p.waitingFor || (e.effectiveCap != null && going >= e.effectiveCap) ? setLettingIn(p) : void letIn(p))}>
                 Move to Going
               </button>
             )}
@@ -678,7 +679,11 @@ function Roster({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
       {list(d.roster.waitlist, 'Nobody waiting.', true)}
       {lettingIn && (
         <Dialog
-          text={`Move ${lettingIn.name} to Going? The event is full (${going}/${e.effectiveCap}), so this makes it ${going + 1}/${e.effectiveCap}. The limit stays the same, and ${lettingIn.name} gets a DM saying they're in.`}
+          text={
+            lettingIn.waitingFor
+              ? overLimitText(lettingIn.name, d.roles.find((r) => r.name === lettingIn.waitingFor))
+              : `Move ${lettingIn.name} to Going? The event is full (${going}/${e.effectiveCap}), so this makes it ${going + 1}/${e.effectiveCap}. The limit stays the same, and ${lettingIn.name} gets a DM saying they're in.`
+          }
           okText="Move to Going"
           onCancel={() => setLettingIn(null)}
           onOk={() => {
@@ -714,7 +719,7 @@ function AddPerson({ d, run }: { d: Detail; run: Run }) {
       <h3>Add or invite someone</h3>
       <MemberSearch
         action="Add"
-        onPick={(m) => void run(() => api.addPerson(d.event.id, m.id), (r) => `${m.name}: ${r.outcome === 'already' ? 'already going' : r.outcome}.`)}
+        onPick={(m) => void run(() => api.addPerson(d.event.id, m.id), (r) => `${m.name}: ${r.outcome === 'already' ? 'already on the list' : r.outcome}.`)}
       />
     </div>
   );
@@ -759,8 +764,16 @@ function MemberSearch({ action, onPick }: { action: string; onPick: (m: FoundMem
 
 // ------------------------------------------------------------------ roles
 
-function Roles({ d, run }: { d: Detail; run: Run }) {
+type Role = Detail['roles'][number];
+
+function overLimitText(who: string, r: Role | undefined) {
+  if (!r) return `Move ${who} up from the waitlist?`;
+  return `Move ${who} to ${r.name}? ${r.name} is full (${r.people.length}/${r.cap}), so this makes it ${r.people.length + 1}/${r.cap}. The limit stays the same, and ${who} gets a DM saying they're in.`;
+}
+
+function Roles({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
   const e = d.event;
+  const [lettingIn, setLettingIn] = useState<{ role: Role; userId: string; name: string } | null>(null);
   const [name, setName] = useState('');
   const [cap, setCap] = useState('');
   const counting = d.roles.filter((r) => r.countsTowardGoing);
@@ -777,6 +790,7 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
           {e.effectiveCap != null
             ? `The roles add up to ${e.effectiveCap} spots, so that’s the event’s total.`
             : 'A role has no limit, so the event has no total limit.'}{' '}
+          Each full role has its own waitlist. People can have another role while they wait, and they move up by themselves.{' '}
           “Separate from Going” roles are extra jobs people can take on top.
         </p>
       )}
@@ -791,6 +805,27 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
               </span>
             </div>
             <div className="muted small">{r.people.join(', ') || 'Nobody yet.'}</div>
+            {r.waiting.length > 0 && (
+              <div className="role-waitlist">
+                <strong className="small">
+                  {r.name} waitlist ({r.waiting.length})
+                </strong>
+                <ul className="people waiting">
+                  {r.waiting.map((w, n) => (
+                    <li key={w.userId}>
+                      <span className="grow">
+                        {n + 1}. {w.name}
+                      </span>
+                      {live && (
+                        <button className="small move-up" onClick={() => setLettingIn({ role: r, ...w })}>
+                          Move to {r.name}
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="row">
               <select
                 value={r.countsTowardGoing ? 'yes' : 'no'}
@@ -835,6 +870,18 @@ function Roles({ d, run }: { d: Detail; run: Run }) {
         <input className="narrow" type="number" min={1} placeholder="limit (empty = none)" value={cap} onChange={(x) => setCap(x.target.value)} />
         <button type="submit">Add</button>
       </form>
+      {lettingIn && (
+        <Dialog
+          text={overLimitText(lettingIn.name, lettingIn.role)}
+          okText={`Move to ${lettingIn.role.name}`}
+          onCancel={() => setLettingIn(null)}
+          onOk={() => {
+            const { role, userId, name: who } = lettingIn;
+            setLettingIn(null);
+            void run(() => api.letIn(e.id, userId, role.id), () => `${who} is ${role.name} now.`);
+          }}
+        />
+      )}
     </Section>
   );
 }

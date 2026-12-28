@@ -180,7 +180,7 @@ describe('API', () => {
     expect(r.json().outcome).toBe('going');
     r = await ctx.app.inject({ method: 'POST', url: `/api/events/${ctx.e.id}/roles`, headers: as(HOST), payload: { name: 'Setup (6:00)', cap: 2 } });
     expect(r.json().roles[0]).toMatchObject({ name: 'Setup (6:00)', cap: 2, countsTowardGoing: true });
-    ctx.rsvp.roles.toggle(r.json().roles[0].id, RANDO);
+    ctx.rsvp.roles.give(r.json().roles[0].id, RANDO);
     r = await ctx.app.inject({ url: `/api/events/${ctx.e.id}`, headers: as(HOST) });
     expect(r.json().roles[0].people).toEqual(['Rando']);
     r = await ctx.app.inject({ method: 'DELETE', url: `/api/events/${ctx.e.id}/people/${RANDO}`, headers: as(HOST) });
@@ -200,6 +200,20 @@ describe('API', () => {
     expect(r.json().log[0]).toMatchObject({ who: 'Host', action: 'moved Rando from the waitlist → going', via: 'web' });
     expect(ctx.bridge.handleResult).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ promoted: [expect.objectContaining({ userId: RANDO })] }));
     expect((await ctx.app.inject({ method: 'POST', url, headers: as(HOST) })).statusCode).toBe(400);
+  });
+
+  it('shows each role’s waitlist, and moves someone into the role over its limit', async () => {
+    ctx.store.setFlag(ctx.e.id, 'rolesEnabled', true);
+    const player = ctx.rsvp.roles.create(ctx.e.id, { name: 'Player', cap: 1, countsTowardGoing: true });
+    const e = ctx.rsvp.getEvent(ctx.e.id)!;
+    ctx.rsvp.pickRole(e, player.id, { userId: HOST, displayName: 'Host', source: 'button' });
+    ctx.rsvp.pickRole(e, player.id, { userId: RANDO, displayName: 'Rando', source: 'button' });
+    const before = (await ctx.app.inject({ url: `/api/events/${e.id}`, headers: as(HOST) })).json();
+    expect(before.roster.waitlist[0]).toMatchObject({ name: 'Rando', waitingFor: 'Player' });
+    expect(before.roles[0].waiting).toEqual([{ userId: RANDO, name: 'Rando' }]);
+    const r = await ctx.app.inject({ method: 'POST', url: `/api/events/${e.id}/people/${RANDO}/let-in`, headers: as(HOST), payload: { roleId: player.id } });
+    expect(r.json().roles[0]).toMatchObject({ people: ['Host', 'Rando'], waiting: [] });
+    expect(r.json().log[0]).toMatchObject({ who: 'Host', action: 'moved Rando from the waitlist → Player' });
   });
 
   it('messages and polls validate and send to the forum fallback with pings', async () => {

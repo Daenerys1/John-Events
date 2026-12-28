@@ -58,3 +58,30 @@ describe('clicks from other servers', () => {
     expect(send('select', roleSelectId(1), null)).toEqual(['role']);
   });
 });
+
+describe('role menu', () => {
+  it('a full role puts you on its waitlist; dropping it moves the next person up with a DM', async () => {
+    const bot = new EventBot(config, openDb(':memory:')) as any;
+    vi.spyOn(bot, 'afterChange').mockResolvedValue(undefined);
+    const dm = vi.spyOn(bot, 'dm').mockResolvedValue(true);
+    let e = bot.store.create({
+      discordEventId: 'd', guildId: 'ours', title: 'Poker night', description: '', location: '', startAt: Date.now() + 86_400_000,
+      endAt: null, hostId: 'host', status: 'scheduled',
+    });
+    e = bot.store.setFlag(e.id, 'rolesEnabled', true);
+    const player = bot.rsvp.roles.create(e.id, { name: 'Player', cap: 1, countsTowardGoing: true });
+    const pick = async (userId: string) => {
+      const reply = vi.fn(async (_: { content: string }) => {});
+      await bot.onRoleSelect({
+        customId: roleSelectId(e.id), values: [String(player.id)], user: { id: userId, username: userId, globalName: null }, inCachedGuild: () => false, reply,
+      });
+      return reply.mock.calls[0][0].content;
+    };
+    expect(await pick('a')).toContain('You\'re **Player**!');
+    expect(await pick('b')).toContain('#1 on the waitlist for **Player**');
+    expect(dm).not.toHaveBeenCalled();
+    expect(await pick('a')).toContain('You dropped **Player**.');
+    expect(dm).toHaveBeenCalledTimes(1);
+    expect(dm).toHaveBeenCalledWith('b', { content: "Hey, a spot opened up! You're off the waitlist and in **Poker night** as **Player**.", components: [] });
+  });
+});
