@@ -94,7 +94,7 @@ links that don't expire; no files stored). Shown as an embed under the forum sta
 (needs Embed Links there), a thumbnail on #events (a photo costs 2 more components, so pages are filled by component
 count), and on top of the Details card. Hosts and mods change it (`EventActions.setPhoto`, 8 MB, JPG/PNG/GIF) with
 📷 Add a photo next to Edit on each event in #event-management with Remove photo beside it once there is one
-(user, Dec 27: neither tucked away in More…) or under the "Made it" reply, or in the website's settings page (Add photo in Event details; once there is one, ✏️ Edit photo on the photo → Change / Delete; it first shrinks it to a JPG).
+(user, Dec 27: neither tucked away in More…) or under the "Made it" reply, or in the website's settings page (Add photo in Event details; once there is one, ✏️ Edit photo on the photo, only a small pencil square on phones → Change / Delete; it first shrinks it to a JPG).
 The website shows it there, in the calendar pop-up, and as a thumbnail in the My events list (not in the calendar grid).
 
 **Pointing people to the website** (same day; members didn't know it exists): "🌐 See it on the website" button in the forum

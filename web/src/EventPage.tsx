@@ -124,8 +124,8 @@ function Banner({ d, run, live }: { d: Detail; run: Run; live: boolean }) {
   return (
     <div className="banner" ref={box}>
       <img className="photo tappable" src={e.photoUrl} alt="" onClick={() => setOpen(!open)} />
-      <button ref={button} className="banner-edit" aria-expanded={open} onClick={() => setOpen(!open)}>
-        ✏️ Edit photo
+      <button ref={button} className="banner-edit" aria-label="Edit photo" aria-expanded={open} onClick={() => setOpen(!open)}>
+        ✏️<span className="banner-edit-text"> Edit photo</span>
       </button>
       {open && (
         <div className="menu">

@@ -265,6 +265,11 @@ label.button.off { opacity: 0.5; cursor: default; }
 @media (max-width: 480px) {
   .brand-name, .profile-name { display: none; }
   .nav { gap: 0.1rem; }
+  /* Just the pencil, so it hides less of the photo. ::after keeps the part you can tap bigger than it looks. */
+  .banner-edit-text { display: none; }
+  .banner .banner-edit { width: 36px; height: 36px; min-height: 0; padding: 0; display: grid; place-items: center; }
+  .banner-edit::after { content: ''; position: absolute; inset: -6px; }
+  .banner .menu { top: 3.1rem; }
   .details { grid-template-columns: 5.2rem 1fr; gap: 0.6rem 0.8rem; }
 }
 .menu .button { justify-content: flex-start; }
