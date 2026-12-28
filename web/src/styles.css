@@ -146,8 +146,10 @@ label.inline { display: inline-flex; flex-direction: row; gap: 0.3rem; align-ite
 .people { list-style: none; padding: 0; margin: 0; }
 .people li { display: flex; gap: 0.5rem; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
 .roles { list-style: none; padding: 0; margin: 0 0 0.8rem; display: flex; flex-direction: column; gap: 0.7rem; }
-.roles li { border: 1px solid var(--line); border-radius: 12px; padding: 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.roles > li { border: 1px solid var(--line); border-radius: 12px; padding: 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; }
 .roles select { width: auto; }
+.role-waitlist { border-top: 1px solid var(--line); padding-top: 0.4rem; }
+.role-waitlist li:last-child { border-bottom: 0; }
 .audience { display: flex; flex-direction: column; gap: 0.35rem; background: var(--raised); border-radius: 10px; padding: 0.6rem; }
 .log summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.6rem; min-height: 44px; align-content: center; list-style: none; }
 .log summary::-webkit-details-marker { display: none; }

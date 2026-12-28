@@ -60,6 +60,8 @@ export interface Person {
   isHost: boolean;
   /** Reacted to the latest "still coming?" request; null if none was sent (or Discord couldn't be read). */
   confirmed: boolean | null;
+  /** The role they're on the waitlist for, if any. */
+  waitingFor: string | null;
   at: number;
   source: string;
 }
@@ -101,7 +103,7 @@ export interface Detail {
   };
   roster: { going: Person[]; maybe: Person[]; waitlist: Person[] };
   confirm: { askedAt: number; readable: boolean; count: number; of: number } | null;
-  roles: { id: number; name: string; cap: number | null; countsTowardGoing: boolean; people: string[] }[];
+  roles: { id: number; name: string; cap: number | null; countsTowardGoing: boolean; people: string[]; waiting: { userId: string; name: string }[] }[];
   log: { at: number; who: string; action: string; via: string }[];
   me: { id: string; isMod: boolean; isAdmin: boolean; isHost: boolean };
   limits: { messageText: number; images: number; imageBytes: number; pollAnswers: number; pollAnswerText: number; pollMaxHours: number };
@@ -163,7 +165,9 @@ export const api = {
   cancel: (id: number, message: string) => call<Detail & { report: SendReport | null }>('POST', `/api/events/${id}/cancel`, { message }),
   addPerson: (id: number, userId: string) => call<Detail & { outcome: string }>('POST', `/api/events/${id}/people`, { userId }),
   /** From the waitlist to Going, even if that goes over the limit. */
-  letIn: (id: number, userId: string) => call<Detail>('POST', `/api/events/${id}/people/${userId}/let-in`),
+  /** `roleId`: into that role, from its waitlist. */
+  letIn: (id: number, userId: string, roleId?: number) =>
+    call<Detail>('POST', `/api/events/${id}/people/${userId}/let-in`, roleId == null ? undefined : { roleId }),
   removePerson: (id: number, userId: string) => call<Detail & { outcome: string }>('DELETE', `/api/events/${id}/people/${userId}`),
   members: (q: string) => call<{ id: string; name: string; avatarUrl: string | null }[]>('GET', `/api/members?q=${encodeURIComponent(q)}`),
   message: (id: number, form: FormData) => call<{ report: SendReport }>('POST', `/api/events/${id}/message`, form),

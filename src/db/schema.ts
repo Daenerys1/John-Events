@@ -167,6 +167,20 @@ export const roleSignups = sqliteTable(
   (t) => [primaryKey({ columns: [t.roleId, t.userId] })],
 );
 
+/** Waitlist of one full role, first come first served (by id). One role that counts toward Going at a time per person. */
+export const roleWaitlist = sqliteTable(
+  'role_waitlist',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    roleId: integer('role_id')
+      .notNull()
+      .references(() => eventRoles.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('role_waitlist_role_user_idx').on(t.roleId, t.userId)],
+);
+
 export type EventRoleRow = typeof eventRoles.$inferSelect;
 
 /**

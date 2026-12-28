@@ -21,9 +21,9 @@ import {
 } from 'discord.js';
 import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
-import type { EventRow, EventStatus, RsvpRow } from '../db/schema.js';
+import type { EventRow, EventStatus } from '../db/schema.js';
 import { EventStore, NO_HOST, endsAt, isOver, type ScheduledEventInfo } from '../events/store.js';
-import { RsvpService, type RsvpResult } from '../rsvp/service.js';
+import { RsvpService, type Promotion, type RsvpResult } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { PagedChannel } from './board.js';
 import { Forum } from './forum.js';
@@ -37,7 +37,7 @@ import { EventActions, STARTED_TIME_LOCKED, UserError, type DiscordEdit, type Ne
 import { localDate, nextKeptOccurrence, patternFromDiscord, repeatFromDiscord, type Pattern } from '../events/recurrence.js';
 import { parseSeries, type DiscordSeries, type RawScheduledEvent } from './series.js';
 import { boardPages, calendarRow, roleRow, newEventsMessage, photoEmbeds, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
-import { CALENDAR_HINT, ROLE_HINT, buttonReply, interestedDm, promotedDm } from './text.js';
+import { CALENDAR_HINT, ROLE_HINT, ROLE_WAIT_HINT, buttonReply, interestedDm, promotedDm, rolePickReply, waitingLine } from './text.js';
 import { eventIcsSig } from '../web/session.js';
 import { allowedRoles, orList, passesGate } from '../events/gate.js';
 
@@ -434,14 +434,16 @@ export class EventBot {
 
     // A fresh signup gets the calendar buttons with its confirmation.
     const signedUp = res.changed && (res.outcome === 'going' || res.outcome === 'waitlist' || res.outcome === 'maybe');
+    const roles = this.rolePrompt(event, res.outcome, i.user.id);
+    // Join again while waiting for a role: say where they are instead of "no change".
+    const waiting = parsed.action === 'join' && res.outcome === 'already' ? waitingLine(this.rsvp, event, i.user.id) : '';
     await i.reply({
       content:
-        buttonReply(res.outcome, event.title) +
-        (res.outcome === 'going' && this.pickedNoRole(event, i.user.id) ? `\n🎭 ${ROLE_HINT}` : '') +
+        (waiting || buttonReply(res.outcome, event.title)) +
+        roles.text +
         (signedUp ? `\n${CALENDAR_HINT}` : ''),
       components: [
-        // Going (or waitlisted) with roles on: pick what you're coming as right away.
-        ...(res.outcome === 'going' && this.pickedNoRole(event, i.user.id) ? roleRow(this.ctx, this.rsvp.getEvent(event.id) ?? event) : []),
+        ...roles.rows,
         ...(signedUp ? calendarRow(this.ctx, event) : []),
       ],
       flags: MessageFlags.Ephemeral,
@@ -449,7 +451,7 @@ export class EventBot {
     await this.handleResult(event, res, i.user.id);
   }
 
-  /** Role picker on the signup card: toggles the role; a role that counts toward Going signs you up too. */
+  /** The role menu: takes or drops the role, or joins / leaves its waitlist when it's full (`RsvpService.pickRole`). */
   private async onRoleSelect(i: StringSelectMenuInteraction) {
     const event = this.rsvp.getEvent(parseRoleSelectId(i.customId)!);
     const roleId = Number(i.values[0]);
@@ -458,54 +460,25 @@ export class EventBot {
       await i.reply({ content: 'That role isn’t available anymore.', flags: MessageFlags.Ephemeral });
       return;
     }
-    const taking = !this.rsvp.roles.list(event.id).find((r) => r.id === roleId)?.userIds.includes(i.user.id);
+    const now = this.rsvp.roles.list(event.id).find((r) => r.id === roleId)!;
+    // Dropping it, or leaving its waitlist, is always allowed.
+    const taking = !now.userIds.includes(i.user.id) && !now.waitingIds.includes(i.user.id);
     if (taking && !(await this.passesGate(event, i.user.id, i.inCachedGuild() ? i.member : null))) {
       await i.reply({ content: await this.gateMessage(event, 'button'), flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
       return;
     }
-    const { result, from } = this.rsvp.roles.pick(roleId, i.user.id);
-    const name = `**${escapeMarkdown(role.name)}**`;
-    if (result === 'full') {
-      const others = this.rsvp.roles
-        .list(event.id)
-        .filter((r) => r.id !== roleId && (r.cap == null || r.userIds.length < r.cap))
-        .map((r) => `**${escapeMarkdown(r.name)}**`);
-      await i.reply({
-        content: `${name} is full (${role.cap}/${role.cap}).${others.length ? ` Still open: ${orList(others)}.` : ''} If someone drops it, you can pick it then.`,
-        flags: MessageFlags.Ephemeral,
-      });
-      return;
-    }
-    this.store.log(
-      event.id,
-      result === 'dropped' ? `dropped the role ${role.name}` : from ? `switched role ${from} → ${role.name}` : `took the role ${role.name}`,
-      'discord',
-      i.user.id,
-    );
-    let extra = '';
-    if (result !== 'dropped' && role.countsTowardGoing) {
-      const displayName = i.inCachedGuild() ? i.member.displayName : (i.user.globalName ?? i.user.username);
-      const res = this.rsvp.join(event, { userId: i.user.id, displayName, source: 'button' });
-      if (res.outcome === 'waitlist' && res.changed) {
-        // The event itself is full: don't hold a role spot from the waitlist.
-        this.rsvp.roles.dropAll(event.id, i.user.id);
-        extra = ` ${buttonReply(res.outcome, event.title)} Pick your role again once you're in.`;
-      } else if (res.outcome === 'going' || res.outcome === 'waitlist') {
-        extra = ` ${buttonReply(res.outcome, event.title)}`;
-      }
-      await this.handleResult(event, res, i.user.id);
-    }
-    const said =
-      result === 'dropped' ? `You dropped ${name}.` : from ? `You switched from **${escapeMarkdown(from)}** to ${name}.` : `You're ${name}!`;
-    await i.reply({ content: `${said}${extra}`, flags: MessageFlags.Ephemeral });
-    await this.afterChange(this.rsvp.getEvent(event.id) ?? event);
+    const displayName = i.inCachedGuild() ? i.member.displayName : (i.user.globalName ?? i.user.username);
+    this.noteName(i.user.id, displayName);
+    const pick = this.rsvp.pickRole(event, roleId, { userId: i.user.id, displayName, source: 'button' });
+    await i.reply({ content: rolePickReply(this.rsvp, event, i.user.id, roleId, pick), flags: MessageFlags.Ephemeral });
+    await this.handleResult(event, pick.rsvp, i.user.id);
   }
 
   // ---------------------------------------------------------------- shared
 
   private async handleResult(event: EventRow, res: RsvpResult, userId?: string) {
     const fresh = this.rsvp.getEvent(event.id) ?? event;
-    const toAdd = res.promoted.map((p) => p.userId);
+    const toAdd = res.promoted.filter((p) => p.joined).map((p) => p.userId);
     if (res.outcome === 'going' && userId) toAdd.push(userId);
     this.forum.addGoing(fresh, toAdd);
     if (res.outcome === 'left' && res.changed && userId) this.forum.left(fresh, userId);
@@ -514,8 +487,11 @@ export class EventBot {
     if (res.changed) await this.afterChange(fresh);
   }
 
-  private async notifyPromoted(event: EventRow, promoted: RsvpRow[]) {
-    for (const p of promoted) await this.dm(p.userId, promotedDm(event.title));
+  private async notifyPromoted(event: EventRow, promoted: Promotion[]) {
+    for (const p of promoted) {
+      const roles = this.rolePrompt(event, p.joined ? 'going' : 'already', p.userId);
+      await this.dm(p.userId, { content: promotedDm(event.title, p) + roles.text, components: roles.rows });
+    }
   }
 
   /** "Tell me who joins and leaves": DMs the host about RSVP changes made by other people. */
@@ -538,7 +514,13 @@ export class EventBot {
     }
     for (const p of res.promoted) {
       if (p.userId === event.hostId) continue;
-      lines.push(`⬆️ **${escapeMarkdown(this.rsvp.nameFor(p))}** moved up from the waitlist for **${escapeMarkdown(event.title)}**.`);
+      const who = `⬆️ **${escapeMarkdown(p.displayName ? this.rsvp.nameFor(p) : await nameOf(p.userId))}**`;
+      const title = `**${escapeMarkdown(event.title)}**`;
+      lines.push(
+        p.role
+          ? `${who} moved up from the waitlist and is now **${escapeMarkdown(p.role)}** for ${title}${p.from ? ` (was ${escapeMarkdown(p.from)})` : ''}.`
+          : `${who} moved up from the waitlist for ${title}.`,
+      );
     }
     if (lines.length) await this.dm(event.hostId, lines.join('\n'));
   }
@@ -590,10 +572,10 @@ export class EventBot {
   /** Signup DMs carry the Add to Google / Apple Calendar buttons. */
   private withCalendar(text: string, event: EventRow, outcome: string, userId: string): MessageCreateOptions {
     if (outcome !== 'going' && outcome !== 'waitlist') return { content: text };
-    const roles = outcome === 'going' && this.pickedNoRole(event, userId) ? roleRow(this.ctx, event) : [];
+    const roles = this.rolePrompt(event, outcome, userId);
     return {
-      content: `${text}${roles.length ? `\n\n🎭 ${ROLE_HINT}` : ''}\n\n${CALENDAR_HINT}`,
-      components: [...roles, ...calendarRow(this.ctx, event)],
+      content: `${text}${roles.text && `\n${roles.text}`}\n\n${CALENDAR_HINT}`,
+      components: [...roles.rows, ...calendarRow(this.ctx, event)],
     };
   }
 
@@ -763,11 +745,13 @@ export class EventBot {
     await d.setStatus(GuildScheduledEventStatus.Completed);
   }
 
-  /** Roles are on and this person hasn't picked a role that counts toward Going yet. */
-  private pickedNoRole(event: EventRow, userId: string): boolean {
-    if (!event.rolesEnabled) return false;
-    const roles = this.rsvp.roles.list(event.id).filter((r) => r.countsTowardGoing);
-    return roles.length > 0 && !roles.some((r) => r.userIds.includes(userId));
+  /** The role menu for someone just Going or waitlisted who has no role yet and isn't waiting for one. Else empty. */
+  private rolePrompt(event: EventRow, outcome: string, userId: string): { text: string; rows: ReturnType<typeof roleRow> } {
+    const roles = this.rsvp.countingRoles(event);
+    const none = { text: '', rows: [] };
+    if ((outcome !== 'going' && outcome !== 'waitlist') || !roles.length) return none;
+    if (roles.some((r) => r.userIds.includes(userId) || r.waitingIds.includes(userId))) return none;
+    return { text: `\n🎭 ${outcome === 'going' ? ROLE_HINT : ROLE_WAIT_HINT}`, rows: roleRow(this.ctx, event) };
   }
 
   // ---------------------------------------------------------------- role gate
@@ -915,7 +899,7 @@ export class EventBot {
       if (r.source !== 'interested' || subscribers.has(r.userId)) continue;
       const fresh = this.rsvp.getEvent(event.id) ?? event;
       const res = this.rsvp.leave(fresh, { userId: r.userId, source: 'interested' });
-      this.forum.addGoing(fresh, res.promoted.map((p) => p.userId));
+      this.forum.addGoing(fresh, res.promoted.filter((p) => p.joined).map((p) => p.userId));
       await this.notifyPromoted(fresh, res.promoted);
     }
   }

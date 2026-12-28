@@ -229,6 +229,7 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
       at: row.createdAt,
       source: row.source,
       confirmed: confirmed ? confirmed.has(row.userId) : null,
+      waitingFor: rsvp.waitingFor(e, row.userId)?.role.name ?? null,
     });
     const names = new Map<string, string>();
     for (const row of [...r.going, ...r.maybe, ...r.waitlist]) names.set(row.userId, rsvp.nameFor(row));
@@ -244,7 +245,9 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     for (const role of rsvp.roles.list(e.id)) {
       const people = [];
       for (const id of role.userIds) people.push(await nameOf(id));
-      roles.push({ id: role.id, name: role.name, cap: role.cap, countsTowardGoing: role.countsTowardGoing, people });
+      const waiting = [];
+      for (const id of role.waitingIds) waiting.push({ userId: id, name: await nameOf(id) });
+      roles.push({ id: role.id, name: role.name, cap: role.cap, countsTowardGoing: role.countsTowardGoing, people, waiting });
     }
     const serverRoles = await (directory.roles?.() ?? Promise.resolve([])).catch(() => []);
     const allowed = allowedRoles(e).map((id) => serverRoles.find((r) => r.id === id) ?? { id, name: 'deleted role', color: null });
@@ -647,10 +650,13 @@ export async function buildServer(deps: WebDeps): Promise<FastifyInstance> {
     return { ...(await detail(rsvp.getEvent(ok.e.id)!, ok.me)), outcome };
   });
 
-  app.post('/api/events/:id/people/:userId/let-in', async (req: FastifyRequest<{ Params: { id: string; userId: string } }>, reply) => {
+  /** `roleId`: from that role's waitlist into the role. Left out: from the event's waitlist (or the role they wait for). */
+  type LetIn = { Params: { id: string; userId: string }; Body: { roleId?: number } | undefined };
+  app.post('/api/events/:id/people/:userId/let-in', async (req: FastifyRequest<LetIn>, reply) => {
     const ok = managed(req, reply);
     if (!ok) return;
-    await actions.letIn(ok.e, req.params.userId, ok.me.id, 'web');
+    const roleId = req.body?.roleId;
+    await actions.letIn(ok.e, req.params.userId, ok.me.id, 'web', roleId == null ? undefined : Number(roleId));
     return detail(rsvp.getEvent(ok.e.id)!, ok.me);
   });
 
