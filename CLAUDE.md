@@ -30,7 +30,7 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 ## What the bot posts
 
 **Signup card** (private, from Details): title, description, 🗓️ full date with start–end (Discord timestamps),
-📍 location, **Host:** @mention, **Going — N** / "Nobody yet.", buttons **Join** (blue), **Maybe**, **Leave**.
+📍 location, **Host:** @mention, **Going — N** / "Nobody yet.", buttons **Join** (blue), **Maybe**, **Leave** (red; user, Dec 28).
 With the website on: link buttons **🗓️ Calendar** (everyone) and **⚙️ Settings** (host and mods only).
 
 **Private replies** (Events.txt wording; Discord adds "Only you can see this"):

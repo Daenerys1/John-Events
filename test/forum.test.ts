@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DateTime } from 'luxon';
 import { forumButtons, forumThreadName, forumStarter } from '../src/discord/render.js';
-import { Collection, ChannelType, MessageFlags, type Client } from 'discord.js';
-import { Forum, findPost, forumTagFor } from '../src/discord/forum.js';
+import { ButtonStyle, Collection, ChannelType, MessageFlags, type Client } from 'discord.js';
+import { Forum, buttonLooks, findPost, forumTagFor } from '../src/discord/forum.js';
 import { openDb } from '../src/db/client.js';
 import { EventStore } from '../src/events/store.js';
 import { RsvpService } from '../src/rsvp/service.js';
@@ -43,6 +43,16 @@ describe('forum', () => {
     expect(text).toContain('**Host:** <@h>');
     expect(text).not.toMatch(/@everyone|@here/);
     expect(forumStarter(ctx, { ...base, status: 'cancelled' })).toContain('This event was cancelled');
+  });
+
+  it('redraws posts whose buttons changed color, like the red Leave', () => {
+    const rows = forumButtons(base).map((r) => r.toJSON());
+    expect(buttonLooks(rows)).toBe(buttonLooks(forumButtons(base)));
+    const old = JSON.parse(JSON.stringify(rows));
+    const leave = old[0].components.find((c: { label?: string }) => c.label === 'Leave');
+    expect(leave.style).toBe(ButtonStyle.Danger);
+    leave.style = ButtonStyle.Secondary;
+    expect(buttonLooks(old)).not.toBe(buttonLooks(rows));
   });
 
   it('starter lists Going / Maybe / Waitlist as mentions, with Join / Leave / Edit buttons', () => {
