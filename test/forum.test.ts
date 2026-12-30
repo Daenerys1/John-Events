@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DateTime } from 'luxon';
-import { forumButtons, forumThreadName, forumStarter } from '../src/discord/render.js';
+import { customId, forumButtons, forumThreadName, forumStarter } from '../src/discord/render.js';
 import { ButtonStyle, Collection, ChannelType, MessageFlags, type Client } from 'discord.js';
 import { Forum, buttonLooks, findPost, forumTagFor } from '../src/discord/forum.js';
 import { openDb } from '../src/db/client.js';
@@ -55,7 +55,13 @@ describe('forum', () => {
     expect(buttonLooks(old)).not.toBe(buttonLooks(rows));
   });
 
-  it('starter lists Going / Maybe / Waitlist as mentions, with Join / Leave / Edit buttons', () => {
+  it('redraws posts made before the Maybe button', () => {
+    const old = JSON.parse(JSON.stringify(forumButtons(base).map((r) => r.toJSON())));
+    old[0].components = old[0].components.filter((c: { label?: string }) => c.label !== 'Maybe');
+    expect(buttonLooks(old)).not.toBe(buttonLooks(forumButtons(base)));
+  });
+
+  it('starter lists Going / Maybe / Waitlist as mentions, with Join / Maybe / Leave / Edit buttons', () => {
     const db = openDb(':memory:');
     const store = new EventStore(db);
     const rsvp = new RsvpService(db);
@@ -73,8 +79,9 @@ describe('forum', () => {
     expect(noCap).not.toContain('closed');
     expect(forumStarter(ctx, { ...rsvp.getEvent(e.id)!, signupsOpen: false })).toContain('🔒 Signups are closed');
     const ids = JSON.stringify(forumButtons(base).map((r) => r.toJSON()));
-    expect(ids).toContain('Join');
-    expect(ids).toContain('Leave');
+    const first = forumButtons(base)[0].toJSON().components.map((c) => ('label' in c ? c.label : null));
+    expect(first).toEqual(['Join', 'Maybe', 'Leave', 'Edit']);
+    expect(ids).toContain(customId('maybe', 1));
     expect(ids).toContain('mgmt:edit:1');
     expect(forumButtons({ ...base, status: 'finished' })).toHaveLength(0);
     const withCal = JSON.stringify(forumButtons(base, { ...ctx, icsUrl: (e) => `https://x.ts.net/ics/${e.id}/sig.ics` }).map((r) => r.toJSON()));

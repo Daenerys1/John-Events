@@ -51,7 +51,7 @@ Nothing here says an event is happening now (user, Dec 26: #event-reminders is e
 Tags: open, full, finished, cancelled. Going people are added to the thread; Maybe people are not.
 The thread's first message (`forumStarter`) shows title, description, when, place, **Host**, "**N signed up** — no limit /
 X of N spots left / full", then **Going**, **Maybe**, **Waitlist** as mentions (edited with no pings, kept under 2000
-chars), with buttons Join, Leave, Edit (Edit = the #event-management form, host/mods only).
+chars), with buttons Join, Maybe (user, Dec 30), Leave, Edit (Edit = the #event-management form, host/mods only).
 Leaving (Leave button or un-Interested) removes them from the thread; no message of our own (Discord's "removed X from
 the thread" line is enough, user Dec 21).
 Members can still make their own posts there.
