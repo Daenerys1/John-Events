@@ -57,6 +57,12 @@ Leaving (Leave button or un-Interested) removes them from the thread; no message
 the thread" line is enough, user Dec 21).
 Members can still make their own posts there.
 
+**Discord event description** (what people see under Discord's Events; user, Dec 30): the bot keeps
+`💬 Event thread: <link>` as the last line (`src/events/threadLink.ts`, `linkThread` in bot.ts), added when the post opens, at
+startup for existing events, and again if an edit on Discord removes it. It exists only on Discord: `toInfo` strips it, so
+the database, our posts, the edit forms and the website hold just the host's text. Not added if the description already
+links the thread (old bot's "Chat about it") or if it would go over Discord's 1000 characters.
+
 **#event-reminders** (read only): "{title} starts in an hour" and "{title} is starting now". Big title,
 🗓️ `11:00 AM · location`, then @mentions of everyone Going.
 While an event is on (started on Discord, or between its start and end) it also has a "🟢 Happening now: Title" card with a

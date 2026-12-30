@@ -40,6 +40,7 @@ import { parseSeries, type DiscordSeries, type RawScheduledEvent } from './serie
 import { boardPages, calendarRow, roleRow, newEventsMessage, photoEmbeds, parseCustomId, parseRoleSelectId, signupCard, type RenderCtx } from './render.js';
 import { CALENDAR_HINT, ROLE_HINT, ROLE_WAIT_HINT, buttonReply, interestedDm, promotedDm, rolePickReply, waitingLine } from './text.js';
 import { eventIcsSig } from '../web/session.js';
+import { withThreadLink, withoutThreadLink } from '../events/threadLink.js';
 import { allowedRoles, orList, passesGate } from '../events/gate.js';
 
 type AnyScheduledEvent = GuildScheduledEvent | PartialGuildScheduledEvent;
@@ -312,6 +313,7 @@ export class EventBot {
     row = await this.openForumPost(row);
     await this.postNewEvent(row);
     this.board.refresh();
+    await this.linkThread(e, row);
   }
 
   private async onEventUpdate(e: GuildScheduledEvent) {
@@ -331,6 +333,7 @@ export class EventBot {
     }
     if (capChanged) await this.handleResult(row, { outcome: 'already', promoted: this.rsvp.promote(row), changed: true });
     else await this.afterChange(row);
+    await this.linkThread(e, row);
   }
 
   /** Copies a Discord-side edit onto our row, archiving/resetting first if Discord rolled a recurring event on. */
@@ -543,6 +546,25 @@ export class EventBot {
     }
   }
 
+  /**
+   * Keeps the link to the forum post in the Discord event's description (`src/events/threadLink.ts`). Our edit comes back
+   * as an event update, which finds the link in place and stops there.
+   */
+  private async linkThread(d: GuildScheduledEvent, event: EventRow) {
+    if (!event.forumThreadId || isOver(event)) return;
+    if (d.status !== GuildScheduledEventStatus.Scheduled && d.status !== GuildScheduledEventStatus.Active) return;
+    const now = d.description ?? '';
+    if (now.includes(event.forumThreadId)) return;
+    const description = withThreadLink(now, event.guildId, event.forumThreadId);
+    if (!description.includes(event.forumThreadId)) log.warn(`No room for the thread link in the description of "${event.title}"`);
+    if (description === now) return;
+    try {
+      await d.edit({ description });
+    } catch (e) {
+      log.warn(`Couldn't add the thread link to Discord event #${event.id} (bot needs Manage Events)`, e);
+    }
+  }
+
   /** Redraw everything that shows this event. */
   private async afterChange(event: EventRow) {
     this.board.refresh();
@@ -705,7 +727,7 @@ export class EventBot {
     if (movesStart && d.status !== GuildScheduledEventStatus.Scheduled) throw new UserError(STARTED_TIME_LOCKED);
     await d.edit({
       ...(change.name !== undefined ? { name: change.name } : {}),
-      ...(change.description !== undefined ? { description: change.description } : {}),
+      ...(change.description !== undefined ? { description: withThreadLink(change.description, e.guildId, e.forumThreadId) } : {}),
       ...(movesStart ? { scheduledStartTime: change.startAt } : {}),
       ...(change.endAt != null ? { scheduledEndTime: change.endAt } : {}),
       ...(change.location !== undefined && d.entityType === GuildScheduledEventEntityType.External
@@ -853,6 +875,7 @@ export class EventBot {
       const fresh = this.rsvp.getEvent(row.id) ?? row;
       this.forum.sync(fresh);
       await this.editNewEvent(fresh);
+      await this.linkThread(e, fresh);
     }
 
     // Events we still think are open but Discord no longer has.
@@ -935,7 +958,7 @@ export function toInfo(e: GuildScheduledEvent): ScheduledEventInfo {
     discordEventId: e.id,
     guildId: e.guildId,
     title: e.name,
-    description: e.description ?? '',
+    description: withoutThreadLink(e.description ?? ''),
     location,
     imageHash: e.image ?? null,
     startAt: e.scheduledStartTimestamp ?? Date.now(),
