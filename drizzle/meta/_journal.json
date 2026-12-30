@@ -113,6 +113,13 @@
       "when": 1798442730614,
       "tag": "0015_role_waitlist",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1798656112263,
+      "tag": "0016_announcements",
+      "breakpoints": true
     }
   ]
 }

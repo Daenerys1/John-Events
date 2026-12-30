@@ -6,7 +6,8 @@ Original scope doc: https://claude.ai/artifact/SsA1dfA4jG1jMgGFTaWt8T
 
 ## Hard rules
 
-- **Never ping @everyone, @here or roles.** The client sets `allowedMentions: { parse: [] }` globally. When something
+- **Never ping @everyone, @here or roles.** One exception (user, Dec 30): the 2-week announcement's fixed first line
+  (`ANNOUNCEMENT_INTRO`, sent only from `src/discord/announce.ts`). The client sets `allowedMentions: { parse: [] }` globally. When something
   must ping people (reminders, announcements), pass the RSVP'd user IDs explicitly in `allowedMentions.users`.
 - **One server only.** `GUILD_ID` in env. Ignore events from any other guild, and clicks, forms, menus and
   commands too (every running copy with the same token gets them, and button IDs are only row numbers). DMs are allowed.
@@ -66,6 +67,13 @@ green stripe (until-time, place, forum link; no pings), under the start ping, de
 
 **#past-events** (read only): one line per finished event a few hours after it ends:
 **Title** - `Sun 12/13 10pm (weekly)` 📍 location 💬 forum link · `7` (or `10/10`) 👥 names, host underlined.
+
+**Announcements** (`src/discord/announce.ts`; user, Dec 30; off unless `ANNOUNCEMENTS_CHANNEL_ID` is set): every 2 weeks from
+`ANNOUNCEMENTS_FIRST` (default Sun 2027-01-03 19:00, same local time across DST), "Hey @everyone Here are the upcoming events
+for the next 2 weeks:" then the #events cards with buttons, for everything starting before the next post. A repeating event
+gets one card with "🔁 Also …" for its other dates. The newest post's cards are edited as people sign up (edits never ping).
+No events = no post. Bot off at posting time = up to 3 hours late, then skipped. The `announcements` row is written before
+posting, so a slot never pings twice. Needs Mention Everyone in that channel.
 
 **#event-management** (visible to hosts for their own events, mods/admins for all): paginated embed ("Page 1 of 5"),
 **Create an event** + **🌐 Advanced Settings** buttons at the top of page 1 and the bottom of the last page,
@@ -320,5 +328,5 @@ clickable **Event thread** (`web/src/richText.tsx`, which also links other addre
 - `src/events/calendar.ts` month occurrences (incl. future repeats).
 - `src/web/` website API + session; `web/` React app (`npm run dev:web`, `npm run build:web`).
 - `src/discord/bot.ts` Discord event + button handlers and startup sync. `render.ts` message layouts,
-  `text.ts` user-facing wording, `actions.ts` shared event changes (panel + website), `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `checks.ts` startup checklist, `replyAs.ts` Reply as John Events.
+  `text.ts` user-facing wording, `actions.ts` shared event changes (panel + website), `board.ts` the #events board, `forum.ts` #event-forum posts, `timers.ts` reminders/archive/recurring, `manage.ts` #event-management, `announce.ts` 2-week announcement, `checks.ts` startup checklist, `replyAs.ts` Reply as John Events.
 - `npm test` (vitest), `npm run typecheck`, `npm run dev` (tsx watch).

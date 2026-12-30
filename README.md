@@ -18,6 +18,9 @@ Full scope and rules: [CLAUDE.md](CLAUDE.md).
    Send Messages in Posts, Manage Threads, Add Reactions, and Manage Channels so it can create the
    `open` / `full` / `finished` / `cancelled` tags (or make those four tags yourself and skip Manage Channels).
    Also make `#event-reminders` and `#past-events` (text, read only for @everyone; the bot needs Send Messages).
+   Optional: set `ANNOUNCEMENTS_CHANNEL_ID` for a "Hey @everyone" post with the next 2 weeks of events, every 2 weeks from
+   `ANNOUNCEMENTS_FIRST` (default Sunday Jan 3, 2027, 7pm). The bot needs Send Messages and **Mention @everyone, @here, and
+   All Roles** in that channel. It's the only message that pings @everyone.
    Make `#event-management` (text) for hosts and mods. The buttons check who's clicking (host of that event,
    or a mod), so it's fine if everyone who creates events can see it.
    Give the bot **Manage Events** at server level so it can edit, cancel and move events.
