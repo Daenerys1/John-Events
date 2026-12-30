@@ -7,6 +7,8 @@ interface Want {
   envVar: string;
   id: string | undefined;
   type: ChannelType;
+  /** Another kind of channel that works too. */
+  altType?: ChannelType;
   typeName: string;
   perms: [bigint, string][];
   optional?: boolean;
@@ -101,6 +103,21 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
         [P.ReadMessageHistory, 'Read Message History'],
       ],
     },
+    {
+      label: 'announcements',
+      envVar: 'ANNOUNCEMENTS_CHANNEL_ID',
+      id: config.announcements?.channelId,
+      type: ChannelType.GuildText,
+      altType: ChannelType.GuildAnnouncement,
+      typeName: 'text or announcement channel',
+      optional: true,
+      perms: [
+        [P.ViewChannel, 'View Channel'],
+        [P.SendMessages, 'Send Messages'],
+        [P.ReadMessageHistory, 'Read Message History'],
+        [P.MentionEveryone, 'Mention @everyone, @here and All Roles (without it the post goes out but pings nobody)'],
+      ],
+    },
   ];
 
   let ok = true;
@@ -129,7 +146,7 @@ export async function startupChecks(client: Client, config: Config): Promise<boo
       ok = false;
       continue;
     }
-    if (ch.type !== w.type) {
+    if (ch.type !== w.type && ch.type !== w.altType) {
       const hint =
         w.type === ChannelType.GuildForum
           ? ' It must be a Forum channel (Create Channel → Forum), not a text channel.'

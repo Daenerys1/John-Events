@@ -122,6 +122,15 @@ export const boardMessages = sqliteTable(
   (t) => [primaryKey({ columns: [t.channelId, t.page] })],
 );
 
+/** One row per 2-week announcement slot, written before posting so a slot is never posted (or pinged) twice. */
+export const announcements = sqliteTable('announcements', {
+  /** When it was due, epoch milliseconds. */
+  slotAt: integer('slot_at').primaryKey(),
+  channelId: text('channel_id').notNull(),
+  /** The card messages and the events on each: JSON { id, eventIds }[]. Empty if nothing was posted. */
+  messages: text('messages').notNull().default('[]'),
+});
+
 /** Activity history per event, shown on the settings page later. */
 export const eventLog = sqliteTable('event_log', {
   id: integer('id').primaryKey({ autoIncrement: true }),

@@ -21,7 +21,7 @@ import type { EventRow } from '../db/schema.js';
 import type { Roster, RsvpService } from '../rsvp/service.js';
 import { boardDate, discordTs, shortDate } from '../util/time.js';
 import { repeatLabel } from '../events/recurrence.js';
-import { endsAt } from '../events/store.js';
+import { endsAt, isOver } from '../events/store.js';
 import { photoUrl } from '../events/photo.js';
 import { categoryEmoji, type PotluckItem } from '../events/potluck.js';
 
@@ -162,6 +162,18 @@ const MAX_COMPONENTS = 40;
 const LIVE_GREEN = 0x57f287;
 const MAX_TEXT_PER_PAGE = 3800;
 
+/** One event's lines, with its photo beside them if it has one. */
+function addEventText(card: ContainerBuilder, text: string, photo: string | null) {
+  const body = new TextDisplayBuilder().setContent(text);
+  if (photo) {
+    card.addSectionComponents(
+      new SectionBuilder().addTextDisplayComponents(body).setThumbnailAccessory(new ThumbnailBuilder().setURL(photo)),
+    );
+  } else {
+    card.addTextDisplayComponents(body);
+  }
+}
+
 /** Splits upcoming events into board pages, each one message holding one container. */
 export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuilder[] {
   if (upcoming.length === 0) {
@@ -201,20 +213,65 @@ export function boardPages(ctx: RenderCtx, upcoming: EventRow[]): ContainerBuild
       components++;
       current.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
     }
-    const body = new TextDisplayBuilder().setContent(text);
-    if (photo) {
-      current.addSectionComponents(
-        new SectionBuilder().addTextDisplayComponents(body).setThumbnailAccessory(new ThumbnailBuilder().setURL(photo)),
-      );
-    } else {
-      current.addTextDisplayComponents(body);
-    }
+    addEventText(current, text, photo);
     current.addActionRowComponents(rsvpButtons(event.id, true));
     count++;
     components += cost;
     chars += text.length;
   }
   return pages;
+}
+
+/**
+ * Events per announcement message. These messages are edited later but never split again, so 4 always fit Discord's
+ * limits (see above) even if every event gets a photo and a long list of names.
+ */
+export const ANNOUNCED_PER_MESSAGE = 4;
+const MAX_ANNOUNCED_TEXT = 950;
+
+export interface AnnouncedEvent {
+  event: EventRow;
+  /** Further dates of a repeating event within the announced 2 weeks. */
+  laterDates: number[];
+  /** Its current date is before the announced 2 weeks (still on, or just over): only the later dates count. */
+  beforeWindow: boolean;
+}
+
+/** The 2-week announcement's cards: the #events entries, plus the other dates of repeating events. */
+export function announcementCard(ctx: RenderCtx, entries: AnnouncedEvent[]): ContainerBuilder {
+  const card = new ContainerBuilder().setAccentColor(ACCENT);
+  entries.forEach(({ event, laterDates, beforeWindow }, i) => {
+    if (i) card.addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small));
+    const title = escapeMarkdown(event.title);
+    const dates = laterDates.map((d) => boardDate(d, ctx.timezone)).join(', ');
+    let text: string;
+    let buttons = false;
+    if (event.status === 'cancelled') {
+      text = `~~**${title}**~~ — cancelled`;
+    } else if (beforeWindow && laterDates.length) {
+      // Signing up now would be for the date that's still on, so no buttons until it moves to the next one.
+      text = [
+        `**${title}**`,
+        `🗓️ ${event.repeat === 'daily' ? 'Every day' : dates}`,
+        ...(event.location ? [`📍 ${event.location}`] : []),
+        ...(event.forumThreadId ? [`💬 <#${event.forumThreadId}>`] : []),
+        'Signups open once the current one is over',
+      ].join('\n');
+    } else if (isOver(event)) {
+      text = `**${title}** — over`;
+    } else {
+      buttons = true;
+      text = eventLines(ctx, event);
+      if (laterDates.length) {
+        const [first, when, ...rest] = text.split('\n');
+        text = [first, when, event.repeat === 'daily' ? '🔁 Every day' : `🔁 Also ${dates}`, ...rest].join('\n');
+      }
+    }
+    if (text.length > MAX_ANNOUNCED_TEXT) text = text.slice(0, MAX_ANNOUNCED_TEXT - 1) + '…';
+    addEventText(card, text, photoUrl(event, 512));
+    if (buttons) card.addActionRowComponents(rsvpButtons(event.id, true));
+  });
+  return card;
 }
 
 /**

@@ -6,6 +6,9 @@ import type { Promotion, RolePick, RsvpOutcome, RsvpService } from '../rsvp/serv
 
 const b = (s: string) => `**${escapeMarkdown(s)}**`;
 
+/** Starts the 2-week announcement. The one message allowed to ping @everyone (user, Dec 30), so nothing typed by members goes in it. */
+export const ANNOUNCEMENT_INTRO = 'Hey @everyone Here are the upcoming events for the next 2 weeks:';
+
 /** Private replies to button presses (Events.txt wording; Discord adds "Only you can see this"). */
 export function buttonReply(outcome: RsvpOutcome, title: string): string {
   switch (outcome) {

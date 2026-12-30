@@ -1,4 +1,5 @@
 import { config as loadDotenv } from 'dotenv';
+import { DateTime } from 'luxon';
 
 // .env is the source of truth: it beats leftover variables from the shell or Windows settings.
 loadDotenv({ override: true });
@@ -26,6 +27,12 @@ export interface Config {
   pastEventsChannelId?: string;
   /** #event-management panel. Optional. */
   managementChannelId?: string;
+  /** The @everyone list of upcoming events every 2 weeks. Off unless ANNOUNCEMENTS_CHANNEL_ID is set. */
+  announcements?: {
+    channelId: string;
+    /** The first post; the rest follow every 2 weeks at the same local time. */
+    first: DateTime;
+  };
   /** Base URL of the settings website, for the Settings → links (step 6). Optional. */
   websiteUrl?: string;
   /** Extra roles that count as mods (besides Administrator / Manage Server / Manage Events). */
@@ -60,6 +67,7 @@ export function loadConfig(): Config {
     remindersChannelId: process.env.REMINDERS_CHANNEL_ID?.trim() || undefined,
     pastEventsChannelId: process.env.PAST_EVENTS_CHANNEL_ID?.trim() || undefined,
     managementChannelId: process.env.MANAGEMENT_CHANNEL_ID?.trim() || undefined,
+    announcements: announcementsConfig(),
     websiteUrl: process.env.WEBSITE_URL?.trim().replace(/\/+$/, '') || undefined,
     web: webConfig(),
     google: googleConfig(),
@@ -68,6 +76,15 @@ export function loadConfig(): Config {
     timezone: optional('TIMEZONE', 'America/Los_Angeles'),
     databasePath: optional('DATABASE_PATH', './data/events.sqlite'),
   };
+}
+
+function announcementsConfig(): Config['announcements'] {
+  const channelId = process.env.ANNOUNCEMENTS_CHANNEL_ID?.trim();
+  if (!channelId) return undefined;
+  const text = optional('ANNOUNCEMENTS_FIRST', '2027-01-03 19:00');
+  const first = DateTime.fromFormat(text, 'yyyy-MM-dd HH:mm', { zone: optional('TIMEZONE', 'America/Los_Angeles') });
+  if (!first.isValid) throw new Error(`ANNOUNCEMENTS_FIRST should look like 2027-01-03 19:00, not "${text}".`);
+  return { channelId, first };
 }
 
 function webConfig(): Config['web'] {

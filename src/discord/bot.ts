@@ -26,6 +26,7 @@ import { EventStore, NO_HOST, endsAt, isOver, type ScheduledEventInfo } from '..
 import { RsvpService, type Promotion, type RsvpResult } from '../rsvp/service.js';
 import { log } from '../util/log.js';
 import { PagedChannel } from './board.js';
+import { Announcer } from './announce.js';
 import { Forum } from './forum.js';
 import { startupChecks } from './checks.js';
 import { ReplyAs, REPLY_COMMAND, isReplyModalId } from './replyAs.js';
@@ -57,6 +58,7 @@ export class EventBot {
   private readonly board: PagedChannel;
   private readonly forum: Forum;
   private readonly timers: Timers;
+  private readonly announcer: Announcer;
   private readonly manage: Management;
   private readonly replyAs: ReplyAs;
   readonly actions: EventActions;
@@ -70,7 +72,7 @@ export class EventBot {
       // GuildMembers is NOT needed: names come from interaction.member or a single member fetch.
       intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildScheduledEvents],
       partials: [Partials.GuildScheduledEvent, Partials.User],
-      // Hard rule: the bot never pings @everyone/@here or roles. Anyone it should ping is listed explicitly.
+      // Hard rule: the bot never pings @everyone/@here or roles (only the 2-week announcement may, in announce.ts). Anyone it should ping is listed explicitly.
       allowedMentions: { parse: [], repliedUser: false },
     });
     this.store = new EventStore(db);
@@ -94,6 +96,7 @@ export class EventBot {
       potluckReminder: (e) => this.actions.potluckReminder(e),
       resetPotluck: (e) => this.actions.resetPotluck(e),
     });
+    this.announcer = new Announcer(this.client, config, db, this.store, this.rsvp, this.ctx);
     this.actions = new EventActions(config, this.store, this.rsvp, {
       afterChange: (e) => this.afterChange(e),
       handleResult: (e, res, userId) => this.handleResult(e, res, userId),
@@ -215,6 +218,7 @@ export class EventBot {
 
   async stop() {
     this.timers.stop();
+    this.announcer.stop();
     await this.client.destroy();
   }
 
@@ -233,6 +237,7 @@ export class EventBot {
         .catch((e) => log.error('Startup sync failed', e))
         .finally(() => {
           this.timers.start();
+          this.announcer.start();
           // Server nicknames change: re-read everyone's name now and every 15 minutes.
           void this.refreshNames().catch((e) => log.error('Name refresh failed', e));
           setInterval(() => void this.refreshNames().catch((e) => log.error('Name refresh failed', e)), NAME_REFRESH_MS).unref();
@@ -542,6 +547,7 @@ export class EventBot {
   private async afterChange(event: EventRow) {
     this.board.refresh();
     this.panel?.refresh();
+    this.announcer.refresh();
     this.forum.sync(event);
     await this.editNewEvent(event);
   }
