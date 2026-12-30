@@ -481,7 +481,7 @@ export function potluckLines(ctx: RenderCtx, event: EventRow, roster: Roster, ma
 }
 
 /**
- * Join / Leave / Edit under the thread's first message (Edit = the #event-management form; host and mods only),
+ * Join / Maybe / Leave / Edit under the thread's first message (Edit = the #event-management form; host and mods only),
  * then Add to Google Calendar / Add to Apple Calendar / See it on the website on a second row.
  */
 export function forumButtons(event: EventRow, ctx?: RenderCtx) {
@@ -493,9 +493,7 @@ export function forumButtons(event: EventRow, ctx?: RenderCtx) {
     );
   }
   return [
-    new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(customId('join', event.id)).setLabel('Join').setStyle(ButtonStyle.Primary),
-      new ButtonBuilder().setCustomId(customId('leave', event.id)).setLabel('Leave').setStyle(ButtonStyle.Danger),
+    rsvpButtons(event.id, false).addComponents(
       new ButtonBuilder().setCustomId(`mgmt:edit:${event.id}`).setLabel('Edit').setStyle(ButtonStyle.Secondary),
     ),
     ...(ctx ? roleRow(ctx, event) : []),
